@@ -139,8 +139,11 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ### Password generator
 - Random mode: length 8–128 (default 20), with toggles for upper, lower, digits and symbols, an "exclude ambiguous characters" option, and a minimum of one character from each enabled class.
 - Passphrase mode: the EFF large wordlist, 3–12 words (default 5), a chosen separator, and optional capitalization and an added number.
-- Shows an estimated entropy in bits.
-- Generation happens in Rust using the CSPRNG.
+- Shows the entropy in bits. It is computed exactly for the distribution used, not estimated as length × log2(pool size).
+- Generation happens in Rust using the CSPRNG, with rejection sampling so every choice is unbiased.
+- Symbols are ASCII punctuation minus `"` `'` `\` and backtick, which some sites and shells mishandle. "Exclude ambiguous" removes `0 O o 1 l I |`.
+- "At least one of each enabled type" uses rejection sampling (redraw the whole password until every type appears), so the output stays uniform over all valid passwords.
+- The wordlist is embedded unmodified, with its CC BY 3.0 US attribution in `crates/vault-core/src/generator/WORDLIST_NOTICE.md`, and its checksum is verified by a test.
 
 ### Clipboard
 - Copying happens in Rust (`arboard`). The clipboard is auto-cleared after **30 s** by default (configurable 10–300 s or off), but only if it still holds the value the app copied.

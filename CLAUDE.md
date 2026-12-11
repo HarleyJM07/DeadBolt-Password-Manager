@@ -24,6 +24,7 @@ Cargo workspace. Planned layout (SPEC.md §3): `crates/vault-core` (crypto, file
 - `crypto`: keys, Argon2id/HKDF, AEAD, key wrapping.
 - `format`: file bytes ↔ header + encrypted payload (`docs/FORMAT.md`).
 - `secret` / `model`: `SecretString` and the decrypted `Vault` (entries, folders, tags, Trash, search). `EntrySummary` is the only entry type meant for the webview.
+- `generator`: random passwords and EFF-wordlist passphrases, with exact entropy. Use `random_below` (rejection sampling) for any new random choice, never `% n`.
 - `store`: atomic writes, rolling backups, outside-change detection via `Fingerprint`.
 - `session::UnlockedVault`: create/open/save/change password. This is the entry point for the app layer.
 
