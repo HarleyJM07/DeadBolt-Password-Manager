@@ -48,7 +48,7 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 
 ## Security invariants
 
-- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust.
+- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust. The one other exception is a newly created recovery key, shown once.
 - Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.

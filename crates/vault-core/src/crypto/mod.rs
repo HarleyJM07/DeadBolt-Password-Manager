@@ -12,6 +12,7 @@
 mod aead;
 mod kdf;
 mod keys;
+mod recovery;
 
 pub use aead::{
     NONCE_LEN, TAG_LEN, WRAPPED_KEY_LEN, WrapKind, WrappedKey, decrypt, encrypt, unwrap_key,
@@ -19,6 +20,7 @@ pub use aead::{
 };
 pub use kdf::{KdfParams, SALT_LEN, Salt, derive_kek_from_secret, derive_password_kek};
 pub use keys::{KEY_LEN, SecretKey};
+pub use recovery::{RECOVERY_KEY_CHARS, RecoveryKey, RecoveryKeyError};
 
 /// Errors from cryptographic operations. Messages never contain secret data.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

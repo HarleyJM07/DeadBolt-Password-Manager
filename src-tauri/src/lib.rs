@@ -97,6 +97,11 @@ pub fn run() {
             commands::enable_quick_unlock,
             commands::disable_quick_unlock,
             commands::quick_unlock,
+            commands::has_recovery_key,
+            commands::create_recovery_key,
+            commands::remove_recovery_key,
+            commands::unlock_with_recovery_key,
+            commands::change_master_password,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

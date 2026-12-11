@@ -6,6 +6,8 @@ export type EntryType = "login" | "card" | "identity";
 export interface Status {
   state: VaultState;
   vaultPath: string | null;
+  /** Unlocked with the recovery key: a new master password must be set. */
+  mustChangePassword: boolean;
 }
 
 export interface EntrySummary {
@@ -182,6 +184,7 @@ export interface ApiError {
     | "locked"
     | "notFound"
     | "wrongPassword"
+    | "wrongRecoveryKey"
     | "changedOnDisk"
     | "alreadyExists"
     | "invalid"

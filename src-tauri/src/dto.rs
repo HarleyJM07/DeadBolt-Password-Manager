@@ -20,6 +20,8 @@ use vault_core::secret::SecretString;
 pub struct Status {
     pub state: VaultState,
     pub vault_path: Option<String>,
+    /// Unlocked with the recovery key: a new master password must be set.
+    pub must_change_password: bool,
 }
 
 #[derive(Debug, Serialize)]

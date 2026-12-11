@@ -434,3 +434,50 @@ label.inline {
   gap: 0.5rem;
   color: var(--text);
 }
+
+.card.wide {
+  max-width: 560px;
+}
+.recovery-key {
+  font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  word-spacing: 0.2em;
+  line-height: 1.8;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  user-select: all;
+}
+.change-password {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+textarea#recovery-key {
+  font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  resize: none;
+}
+.print-only {
+  display: none;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .recovery-sheet,
+  .recovery-sheet * {
+    visibility: visible;
+  }
+  .recovery-sheet {
+    position: absolute;
+    inset: 0;
+    padding: 2rem;
+    color: #000;
+    background: #fff;
+  }
+  .print-only {
+    display: block;
+  }
+}

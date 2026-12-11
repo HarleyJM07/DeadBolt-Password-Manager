@@ -5,6 +5,7 @@ import { LOCKED_EVENT, type Status } from "./types";
 import Setup from "./components/Setup";
 import Unlock from "./components/Unlock";
 import Main from "./components/Main";
+import { ForcedNewPassword, RecoveryOffer } from "./components/Recovery";
 
 /**
  * Top-level state machine: setup → locked ⇄ unlocked. Locking unmounts
@@ -14,6 +15,8 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [choosingVault, setChoosingVault] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Just created a vault: offer a recovery key before the main screen.
+  const [offerRecovery, setOfferRecovery] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -47,7 +50,10 @@ export default function App() {
   if (status.state === "noVault" || choosingVault) {
     return (
       <Setup
-        onDone={refresh}
+        onDone={(created) => {
+          setOfferRecovery(created);
+          void refresh();
+        }}
         onCancel={status.state === "locked" ? () => setChoosingVault(false) : undefined}
       />
     );
@@ -61,5 +67,7 @@ export default function App() {
       />
     );
   }
+  if (status.mustChangePassword) return <ForcedNewPassword onDone={refresh} />;
+  if (offerRecovery) return <RecoveryOffer onDone={() => setOfferRecovery(false)} />;
   return <Main onLock={lock} onLockedElsewhere={refresh} />;
 }

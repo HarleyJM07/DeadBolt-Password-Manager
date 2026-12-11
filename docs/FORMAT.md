@@ -42,7 +42,8 @@ The header is read **before** authentication, which is unavoidable because it ho
 ## Keys
 
 - `KEK_pw = Argon2id(NFC(password), salt, m, t, p)` → 32 bytes, Argon2 version 0x13.
-- `KEK_rk = HKDF-SHA256(ikm = recovery secret, salt = none, info = <TBD in step 8>)`.
+- `KEK_rk = HKDF-SHA256(ikm = recovery key (32 bytes), salt = none, info = "pwm/v1/recovery" ‖ vault_id)`.
+  The recovery key is shown as 56 RFC 4648 Base32 characters in 14 groups of 4: the 32 key bytes followed by a 3-byte checksum, `SHA-256("pwm/v1/recovery-checksum" ‖ key)[0..3]`. Parsing ignores case, spaces and dashes, and reads 0/1/8 as O/I/B.
 - Each wrap is `XChaCha20-Poly1305(KEK, nonce, plaintext = VK, aad = label)`, where `label` is
   `pwm/v1/wrap/password` or `pwm/v1/wrap/recovery` (ASCII).
 - Quick-unlock wraps (`pwm/v1/wrap/quick-unlock`) are stored in local app data, **never** in the vault file.

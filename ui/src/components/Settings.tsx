@@ -1,10 +1,117 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, isApiError } from "../api";
 import { KEYSTORE_NAME, type QuickUnlockStatus, type Settings as SettingsData } from "../types";
+import { ChangePassword, RecoveryKeyView } from "./Recovery";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
 const QUICK_UNLOCK_DAYS = [1, 3, 7, 14, 30, 60, 90];
+
+function MasterPassword({ onChanged }: { onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  return (
+    <div className="form-row">
+      <label>Master password</label>
+      <div>
+        {open ? (
+          <ChangePassword
+            requireCurrent
+            onDone={() => {
+              setOpen(false);
+              setDone(true);
+              onChanged();
+            }}
+            onCancel={() => setOpen(false)}
+          />
+        ) : (
+          <div className="row">
+            <button type="button" onClick={() => (setOpen(true), setDone(false))}>
+              Change…
+            </button>
+            {done && <span className="muted small">Password changed</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
+  const [has, setHas] = useState<boolean | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const refresh = useCallback(() => {
+    api.hasRecoveryKey().then(setHas).catch(onError);
+  }, [onError]);
+  useEffect(refresh, [refresh]);
+
+  const create = async () => {
+    if (has && !window.confirm("Replace your recovery key? The old one will stop working.")) return;
+    try {
+      setShown(await api.createRecoveryKey());
+    } catch (e) {
+      onError(e);
+    }
+  };
+  const remove = async () => {
+    try {
+      await api.removeRecoveryKey();
+      setConfirmRemove(false);
+      refresh();
+    } catch (e) {
+      onError(e);
+    }
+  };
+
+  if (has === null) return null;
+  return (
+    <div className="form-row">
+      <label>Recovery key</label>
+      <div>
+        {shown ? (
+          <RecoveryKeyView
+            recoveryKey={shown}
+            onDone={() => {
+              setShown(null);
+              refresh();
+            }}
+          />
+        ) : (
+          <>
+            <p className="hint muted" id="recovery-status">
+              {has
+                ? "Set. It opens the vault if you forget your master password."
+                : "Not set. Without one, a forgotten master password means the vault is lost."}
+            </p>
+            <div className="row">
+              <button type="button" onClick={create}>
+                {has ? "Replace…" : "Create recovery key"}
+              </button>
+              {has &&
+                (confirmRemove ? (
+                  <>
+                    <span className="small">Remove it?</span>
+                    <button type="button" className="danger" onClick={remove}>
+                      Remove
+                    </button>
+                    <button type="button" className="link" onClick={() => setConfirmRemove(false)}>
+                      Keep
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="link" onClick={() => setConfirmRemove(true)}>
+                    Remove
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function QuickUnlock({
   days,
@@ -92,6 +199,8 @@ function QuickUnlock({
 export default function Settings({ onError }: { onError: (e: unknown) => void }) {
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [saved, setSaved] = useState(false);
+  // Bumped after a password change, which turns quick unlock off.
+  const [quickUnlockKey, setQuickUnlockKey] = useState(0);
 
   useEffect(() => {
     api.getSettings().then(setSettings).catch(onError);
@@ -153,7 +262,10 @@ export default function Settings({ onError }: { onError: (e: unknown) => void })
         </div>
       </div>
 
+      <MasterPassword onChanged={() => setQuickUnlockKey((k) => k + 1)} />
+      <RecoveryKeySetting onError={onError} />
       <QuickUnlock
+        key={quickUnlockKey}
         days={settings.quickUnlockDays}
         onDays={(quickUnlockDays) => update({ quickUnlockDays })}
         onError={onError}

@@ -69,4 +69,13 @@ export const api = {
   enableQuickUnlock: () => invoke<void>("enable_quick_unlock"),
   disableQuickUnlock: () => invoke<void>("disable_quick_unlock"),
   quickUnlock: () => invoke<void>("quick_unlock"),
+
+  hasRecoveryKey: () => invoke<boolean>("has_recovery_key"),
+  /** Returns the new key, to show once. */
+  createRecoveryKey: () => invoke<string>("create_recovery_key"),
+  removeRecoveryKey: () => invoke<void>("remove_recovery_key"),
+  unlockWithRecoveryKey: (recoveryKey: string) =>
+    invoke<void>("unlock_with_recovery_key", { recoveryKey }),
+  changeMasterPassword: (current: string | null, newPassword: string) =>
+    invoke<void>("change_master_password", { current, newPassword }),
 };

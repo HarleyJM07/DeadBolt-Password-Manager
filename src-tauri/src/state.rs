@@ -91,6 +91,9 @@ struct Inner {
     /// run. Quick unlock only works for it: the password is always needed
     /// first after the app starts (SPEC.md §5).
     password_unlocked: Option<String>,
+    /// Unlocked with the recovery key: the UI must make the user set a new
+    /// master password before anything else (SPEC.md §5).
+    must_change_password: bool,
 }
 
 /// How a session was unlocked.
@@ -98,6 +101,7 @@ struct Inner {
 pub enum UnlockMethod {
     Password,
     QuickUnlock,
+    RecoveryKey,
 }
 
 /// Everything needed to try quick unlock, gathered under the state lock.
@@ -123,6 +127,7 @@ impl AppState {
                 session: None,
                 quick_unlock: Records::load(quick_unlock_path),
                 password_unlocked: None,
+                must_change_password: false,
             }),
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
@@ -171,6 +176,7 @@ impl AppState {
                 let _ = inner.quick_unlock.password_unlocked(&id, unix_now());
                 inner.password_unlocked = Some(id);
             }
+            inner.must_change_password = method == UnlockMethod::RecoveryKey;
             inner.session = Some(session);
         }
         self.update_config(|c| c.last_vault_path = Some(path))
@@ -242,6 +248,21 @@ impl AppState {
             Some(s) => Some(quick_unlock::vault_id(s.header())),
             None => inner.password_unlocked.clone(),
         }
+    }
+
+    pub fn must_change_password(&self) -> bool {
+        let inner = self.lock_inner();
+        inner.session.is_some() && inner.must_change_password
+    }
+
+    /// After the master password changed: the user now knows it, and
+    /// quick unlock no longer works (its KEK is bound to the old password
+    /// wrap), so drop its record. The caller deletes the keystore secret.
+    pub fn password_changed(&self, vault_id: &str) {
+        let mut inner = self.lock_inner();
+        inner.must_change_password = false;
+        inner.password_unlocked = Some(vault_id.to_owned());
+        let _ = inner.quick_unlock.remove(vault_id);
     }
 
     pub fn quick_unlock_enabled(&self, vault_id: &str) -> bool {
@@ -435,5 +456,54 @@ mod tests {
         ));
         assert!(!state.quick_unlock_enabled(&id));
         assert!(not_ready(&state));
+    }
+
+    #[test]
+    fn recovery_unlock_forces_a_new_password() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let state = AppState::load(None, Some(dir.path().join("qu.json")));
+
+        let mut session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
+        let key = session.create_recovery_key().unwrap();
+        let id = quick_unlock::vault_id(session.header());
+        let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        state
+            .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
+            .unwrap();
+        assert!(!state.must_change_password());
+        state.lock();
+
+        // App restarted, password forgotten: recover.
+        let state = AppState::load(None, Some(dir.path().join("qu.json")));
+        state
+            .update_config(|c| c.last_vault_path = Some(vault.clone()))
+            .unwrap();
+        let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
+        state
+            .set_session(session, UnlockMethod::RecoveryKey)
+            .unwrap();
+        assert!(state.must_change_password());
+        state.lock();
+        assert!(
+            !state.must_change_password(),
+            "only meaningful while unlocked"
+        );
+        assert!(
+            state.quick_unlock_plan().is_err(),
+            "a recovery unlock doesn't arm quick unlock"
+        );
+
+        let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
+        state
+            .set_session(session, UnlockMethod::RecoveryKey)
+            .unwrap();
+        state.password_changed(&id);
+        assert!(!state.must_change_password());
+        assert!(!state.quick_unlock_enabled(&id), "quick unlock dropped");
     }
 }

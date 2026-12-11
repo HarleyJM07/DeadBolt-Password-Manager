@@ -38,6 +38,8 @@ impl ApiError {
             Self::Locked => "locked",
             Self::EntryNotFound | Self::Model(ModelError::UnknownEntry) => "notFound",
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
+            Self::Vault(vault_core::Error::WrongRecoveryKey) => "wrongRecoveryKey",
+            Self::Vault(vault_core::Error::NoRecoveryKey) => "invalid",
             Self::Vault(vault_core::Error::QuickUnlockRejected)
             | Self::Keystore(KeystoreError::NotFound) => "quickUnlockInvalid",
             Self::QuickUnlockNotReady(_) => "quickUnlockNotReady",

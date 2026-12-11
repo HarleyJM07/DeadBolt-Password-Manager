@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::Error;
-use crate::crypto::{self, CryptoError, KdfParams, SecretKey, WrapKind, WrappedKey};
+use crate::crypto::{self, CryptoError, KdfParams, RecoveryKey, SecretKey, WrapKind, WrappedKey};
 use crate::format::{self, FormatError, VaultHeader};
 use crate::model::Vault;
 use crate::store::{self, Fingerprint};
@@ -72,6 +72,66 @@ impl UnlockedVault {
             crypto::unwrap_key(&kek, wrap, WrapKind::QuickUnlock)
                 .map_err(|_| Error::QuickUnlockRejected)
         })
+    }
+
+    /// Open with the recovery key. The caller should then make the user
+    /// set a new master password (SPEC.md §5).
+    pub fn open_with_recovery_key(
+        path: impl Into<PathBuf>,
+        recovery_key: &RecoveryKey,
+        backups: usize,
+    ) -> Result<Self, Error> {
+        Self::open_with(path.into(), backups, |header| {
+            let wrap = header.recovery_wrap.as_ref().ok_or(Error::NoRecoveryKey)?;
+            let kek = recovery_key
+                .derive_kek(&header.vault_id)
+                .map_err(FormatError::from)?;
+            crypto::unwrap_key(&kek, wrap, WrapKind::Recovery).map_err(|_| Error::WrongRecoveryKey)
+        })
+    }
+
+    /// Check `password` against the current master password (runs the
+    /// KDF). For confirming the user before sensitive changes.
+    pub fn check_password(&self, password: &str) -> Result<(), Error> {
+        match self.header.unlock_with_password(password) {
+            Ok(_) => Ok(()),
+            Err(FormatError::Crypto(CryptoError::Decrypt)) => Err(Error::WrongPassword),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn has_recovery_key(&self) -> bool {
+        self.header.recovery_wrap.is_some()
+    }
+
+    /// Create a recovery key, replacing any existing one, and save. Show
+    /// the result to the user once; it can't be retrieved again. On
+    /// failure, the old key (if any) stays in effect.
+    pub fn create_recovery_key(&mut self) -> Result<RecoveryKey, Error> {
+        let key = RecoveryKey::generate().map_err(FormatError::from)?;
+        self.set_recovery_key(&key)?;
+        Ok(key)
+    }
+
+    fn set_recovery_key(&mut self, key: &RecoveryKey) -> Result<(), Error> {
+        let kek = key
+            .derive_kek(&self.header.vault_id)
+            .map_err(FormatError::from)?;
+        let mut header = self.header.clone();
+        header.recovery_wrap =
+            Some(crypto::wrap_key(&kek, &self.key, WrapKind::Recovery).map_err(FormatError::from)?);
+        self.write(&header, Some(self.fingerprint))?;
+        self.header = header;
+        Ok(())
+    }
+
+    /// Remove the recovery key and save.
+    pub fn remove_recovery_key(&mut self) -> Result<(), Error> {
+        let mut header = self.header.clone();
+        header.recovery_wrap = None;
+        self.write(&header, Some(self.fingerprint))?;
+        self.header = header;
+        Ok(())
     }
 
     /// Wrap the vault key for quick unlock under a secret kept by the OS
@@ -256,6 +316,84 @@ mod tests {
         assert!(reject(&secret, &wrap), "after password change");
         let fresh = v.quick_unlock_wrap(&secret).unwrap();
         assert!(UnlockedVault::open_with_quick_unlock(&path, &secret, &fresh, 0).is_ok());
+    }
+
+    #[test]
+    fn recovery_key_unlocks_and_survives_password_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        add_login(&mut v, "GitHub");
+        v.save().unwrap();
+        let other = RecoveryKey::generate().unwrap();
+        assert!(matches!(
+            UnlockedVault::open_with_recovery_key(&path, &other, 0),
+            Err(Error::NoRecoveryKey)
+        ));
+
+        assert!(!v.has_recovery_key());
+        let key = v.create_recovery_key().unwrap();
+        assert!(v.has_recovery_key());
+        let parsed = RecoveryKey::parse(&key.display()).unwrap();
+        let mut r = UnlockedVault::open_with_recovery_key(&path, &parsed, 0).unwrap();
+        assert_eq!(r.vault(), v.vault());
+        assert!(matches!(
+            UnlockedVault::open_with_recovery_key(&path, &other, 0),
+            Err(Error::WrongRecoveryKey)
+        ));
+
+        // The usual recovery flow: set a new password. The key still works,
+        // and so does the new password.
+        r.change_password("brand new password", kdf()).unwrap();
+        assert!(UnlockedVault::open_with_recovery_key(&path, &key, 0).is_ok());
+        assert!(UnlockedVault::open(&path, "brand new password", 0).is_ok());
+
+        // Rotating replaces it; removing turns it off.
+        let rotated = r.create_recovery_key().unwrap();
+        assert!(matches!(
+            UnlockedVault::open_with_recovery_key(&path, &key, 0),
+            Err(Error::WrongRecoveryKey)
+        ));
+        assert!(UnlockedVault::open_with_recovery_key(&path, &rotated, 0).is_ok());
+        r.remove_recovery_key().unwrap();
+        assert!(matches!(
+            UnlockedVault::open_with_recovery_key(&path, &rotated, 0),
+            Err(Error::NoRecoveryKey)
+        ));
+    }
+
+    /// The fixed key in `tests/vectors/v1_recovery.vault`.
+    const VECTOR_RECOVERY_KEY: &str =
+        "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPV-OMMV";
+
+    fn recovery_vector_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/v1_recovery.vault")
+    }
+
+    #[test]
+    fn reads_v1_recovery_vector() {
+        let key = RecoveryKey::parse(VECTOR_RECOVERY_KEY).unwrap();
+        let by_key =
+            UnlockedVault::open_with_recovery_key(recovery_vector_path(), &key, 0).unwrap();
+        let by_password = UnlockedVault::open(recovery_vector_path(), PW, 0).unwrap();
+        assert_eq!(by_key.vault(), by_password.vault());
+        assert_eq!(by_key.vault().summaries().len(), 1);
+    }
+
+    /// Writes the vector. Run once, by hand, and only for a new format
+    /// version: `cargo test -p vault-core generate_v1_recovery_vector -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "writes tests/vectors/v1_recovery.vault"]
+    #[allow(clippy::print_stdout)] // prints the key for the README
+    fn generate_v1_recovery_vector() {
+        let path = recovery_vector_path();
+        let _ = std::fs::remove_file(&path);
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        add_login(&mut v, "Recovered");
+        v.save().unwrap();
+        let key = RecoveryKey::from_bytes(std::array::from_fn(|i| i as u8));
+        v.set_recovery_key(&key).unwrap();
+        println!("recovery key: {}", key.display().as_str());
     }
 
     #[test]

@@ -6,7 +6,14 @@ const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
 const MIN_PASSWORD_LENGTH = 8;
 
 /** First run, or "Open a different vault": create a new vault or open one. */
-export default function Setup({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+export default function Setup({
+  onDone,
+  onCancel,
+}: {
+  /** `created` is true for a brand-new vault. */
+  onDone: (created: boolean) => void;
+  onCancel?: () => void;
+}) {
   const [mode, setMode] = useState<"create" | "open">("create");
   const [path, setPath] = useState<string | null>(null);
   const [password, setPassword] = useState("");
@@ -46,7 +53,7 @@ export default function Setup({ onDone, onCancel }: { onDone: () => void; onCanc
       else await api.openVault(path, password);
       setPassword("");
       setConfirm("");
-      onDone();
+      onDone(mode === "create");
     } catch (err) {
       setError(errorMessage(err));
     } finally {

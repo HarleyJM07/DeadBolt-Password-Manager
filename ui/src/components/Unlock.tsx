@@ -15,6 +15,28 @@ export default function Unlock({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState("");
+
+  const recover = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!recoveryKey.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.unlockWithRecoveryKey(recoveryKey);
+      setRecoveryKey("");
+      onUnlocked();
+    } catch (err) {
+      setError(
+        isApiError(err) && err.kind === "wrongRecoveryKey"
+          ? "That recovery key doesn't open this vault."
+          : errorMessage(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     api.quickUnlockStatus().then(setQuick).catch(() => setQuick(null));
@@ -59,6 +81,46 @@ export default function Unlock({
     }
   };
 
+  if (recovering) {
+    return (
+      <div className="center-screen">
+        <form className="card unlock" onSubmit={recover}>
+          <h1>Unlock with recovery key</h1>
+          <p className="muted path">{vaultPath}</p>
+          <label htmlFor="recovery-key">Recovery key</label>
+          <textarea
+            id="recovery-key"
+            rows={3}
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="XXXX-XXXX-XXXX-…"
+            value={recoveryKey}
+            onChange={(e) => setRecoveryKey(e.target.value)}
+          />
+          <p className="hint muted">You'll set a new master password next.</p>
+          {error && <p className="error">{error}</p>}
+          <div className="row end">
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setRecovering(false);
+                setRecoveryKey("");
+                setError(null);
+              }}
+            >
+              Back
+            </button>
+            <button type="submit" className="primary" disabled={!recoveryKey.trim() || busy}>
+              {busy ? "Unlocking…" : "Unlock"}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="center-screen">
       <form className="card unlock" onSubmit={submit}>
@@ -80,6 +142,17 @@ export default function Unlock({
           </button>
         )}
         <div className="row end">
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setRecovering(true);
+              setPassword("");
+              setError(null);
+            }}
+          >
+            Forgot password?
+          </button>
           <button type="button" className="link" onClick={onOpenOther}>
             Open a different vault
           </button>

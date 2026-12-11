@@ -24,6 +24,10 @@ pub enum Error {
     /// (password changed, keystore item replaced). Re-enrol.
     #[error("quick unlock is no longer valid for this vault")]
     QuickUnlockRejected,
+    #[error("wrong recovery key")]
+    WrongRecoveryKey,
+    #[error("this vault has no recovery key")]
+    NoRecoveryKey,
     #[error(transparent)]
     Format(#[from] format::FormatError),
     #[error(transparent)]

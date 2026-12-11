@@ -33,6 +33,11 @@ const COMMANDS: &[&str] = &[
     "enable_quick_unlock",
     "disable_quick_unlock",
     "quick_unlock",
+    "has_recovery_key",
+    "create_recovery_key",
+    "remove_recovery_key",
+    "unlock_with_recovery_key",
+    "change_master_password",
 ];
 
 fn main() {

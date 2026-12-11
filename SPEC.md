@@ -81,7 +81,9 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
 - The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
 - KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
 - **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header and can be changed in Settings, with a floor of m = 64 MiB and t = 2. On vault creation, a calibration step should target about 1 s of unlock time on the user's machine.
-- **Recovery key:** offered during onboarding and can be created or rotated later. It is 256 bits of randomness shown as grouped Base32 (e.g. `XXXX-XXXX-…`) with a checksum, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2.
+- **Recovery key:** offered during onboarding and can be created, replaced or removed later in Settings. It is 256 bits of randomness shown as 56 Base32 characters in 14 groups of 4 (`XXXX-XXXX-…`), including a 24-bit checksum that catches typos, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2; the KEK is bound to the vault ID. Exact encoding and derivation: `docs/FORMAT.md`.
+  - It is the one secret the webview receives without a reveal: it has to be shown to the user, once, right after it is created. The UI drops it when the user confirms they saved it.
+  - A password change doesn't affect it; replacing it invalidates the old one.
 
 ### Vault file format (`.vault`, version 1)
 The full byte-level layout is in `docs/FORMAT.md`. In summary:
@@ -111,7 +113,8 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - The master password is required for the first unlock after each app start; quick unlock then works for that vault until the app exits.
    - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.
    - Windows Hello is implemented but not yet run on Windows. Check before release: that the Hello prompt comes to the foreground over the app window, and the behaviour when Hello is set up only with a PIN.
-3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password.
+3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. A recovery unlock doesn't enable quick unlock.
+- **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password.
 
 ### Wrong-password handling
 - No lockout, because the file is local and an attacker would copy it anyway. The UI applies an increasing delay between attempts to slow down casual guessing.

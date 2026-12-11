@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
-use vault_core::crypto::KdfParams;
+use vault_core::crypto::{KdfParams, RecoveryKey};
 use vault_core::model::EntrySummary;
 use vault_core::secret::SecretString;
 use vault_core::{UnlockedVault, generator, unix_now};
@@ -42,6 +42,7 @@ fn after_unlock(mut session: UnlockedVault) -> ApiResult<UnlockedVault> {
 #[tauri::command]
 pub fn app_status(state: State<'_, AppState>) -> Status {
     let config = state.config();
+    let must_change_password = state.must_change_password();
     let state = match (&config.last_vault_path, state.is_unlocked()) {
         (_, true) => VaultState::Unlocked,
         (Some(_), false) => VaultState::Locked,
@@ -49,6 +50,7 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
     };
     Status {
         state,
+        must_change_password,
         vault_path: config
             .last_vault_path
             .map(|p| p.to_string_lossy().into_owned()),
@@ -399,4 +401,83 @@ pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
             Err(e)
         }
     }
+}
+
+// ---- master password & recovery key (SPEC.md §4, §5) -------------------------
+
+/// Shortest master password the app accepts (SPEC.md §9 adds a strength meter).
+const MIN_PASSWORD_CHARS: usize = 8;
+
+#[tauri::command]
+pub fn has_recovery_key(state: State<'_, AppState>) -> ApiResult<bool> {
+    state.with_session(|s| Ok(s.has_recovery_key()))
+}
+
+/// Create (or replace) the recovery key and return it for the user to write
+/// down. The one place a key leaves Rust: it has to be shown once.
+#[tauri::command]
+pub fn create_recovery_key(state: State<'_, AppState>) -> ApiResult<SecretString> {
+    state.with_session(|s| {
+        let key = s.create_recovery_key()?;
+        Ok(SecretString::new(key.display().to_string()))
+    })
+}
+
+#[tauri::command]
+pub fn remove_recovery_key(state: State<'_, AppState>) -> ApiResult<()> {
+    state.with_session(|s| Ok(s.remove_recovery_key()?))
+}
+
+#[tauri::command]
+pub async fn unlock_with_recovery_key(app: AppHandle, recovery_key: SecretString) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let config = state.config();
+    let path = config.last_vault_path.ok_or(ApiError::NoVault)?;
+    let key =
+        RecoveryKey::parse(recovery_key.expose()).map_err(|e| ApiError::Invalid(e.to_string()))?;
+    drop(recovery_key);
+    let backups = config.backup_count;
+    let session =
+        blocking(move || after_unlock(UnlockedVault::open_with_recovery_key(path, &key, backups)?))
+            .await?;
+    state.set_session(session, UnlockMethod::RecoveryKey)
+}
+
+/// Change the master password. Needs the current one, except right after
+/// a recovery-key unlock. Turns quick unlock off (it is bound to the old
+/// password).
+#[tauri::command]
+pub async fn change_master_password(
+    app: AppHandle,
+    current: Option<SecretString>,
+    new_password: SecretString,
+) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let need_current = !state.must_change_password();
+    if need_current && current.as_ref().is_none_or(SecretString::is_empty) {
+        return Err(ApiError::Invalid(
+            "Enter your current master password.".into(),
+        ));
+    }
+    if new_password.expose().chars().count() < MIN_PASSWORD_CHARS {
+        return Err(ApiError::Invalid(format!(
+            "The new password must be at least {MIN_PASSWORD_CHARS} characters."
+        )));
+    }
+    let handle = app.clone();
+    let vault_id = blocking(move || {
+        // Holds the state lock for two KDF runs (about a second); other
+        // commands wait rather than see a half-changed vault.
+        handle.state::<AppState>().with_session(|s| {
+            if let Some(current) = current.filter(|_| need_current) {
+                s.check_password(current.expose())?;
+            }
+            s.change_password(new_password.expose(), KdfParams::default())?;
+            Ok(quick_unlock::vault_id(s.header()))
+        })
+    })
+    .await?;
+    state.password_changed(&vault_id);
+    let _ = platform::keystore::delete(&vault_id).await;
+    Ok(())
 }
