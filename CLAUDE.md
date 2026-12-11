@@ -17,6 +17,10 @@ npm run tauri dev                       # run the app (Vite dev server + Rust), 
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
+
+# release: bump, commit, then push an annotated tag (its message becomes the release notes)
+python3 .github/scripts/release.py set-version 0.2.0 && cargo check   # updates every version + Cargo.lock
+git tag -a v0.2.0 -m "What changed" && git push origin main v0.2.0      # approve in the `release` environment, then publish the draft
 cargo run --release -p vault-core --example kdf_timing [m_kib t p]   # time Argon2 settings
 
 # quick-unlock keystore against a real, throwaway Secret Service (needs gnome-keyring);
