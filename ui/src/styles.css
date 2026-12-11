@@ -219,6 +219,27 @@ label.inline {
 .sidebar h3 {
   padding: 0 0.75rem;
 }
+.icon {
+  flex-shrink: 0;
+  vertical-align: -0.2em;
+}
+.sidebar-item,
+.lock-button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.lock-button {
+  justify-content: center;
+}
+.list .type-icon {
+  color: var(--muted);
+  display: flex;
+}
+.list .fav {
+  color: #e0a526;
+  margin-left: 0.35rem;
+}
 .sidebar-item {
   text-align: left;
   border: none;

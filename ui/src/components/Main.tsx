@@ -4,6 +4,7 @@ import type { EntrySummary, EntryType, Folder } from "../types";
 import EntryDetail from "./EntryDetail";
 import EntryEditor from "./EntryEditor";
 import { FolderSidebar, descendantsOf } from "./Folders";
+import { Icon, TYPE_ICON } from "./Icon";
 
 export type Filter =
   | { kind: "all" }
@@ -16,7 +17,6 @@ export type Filter =
 type Pane = { mode: "none" } | { mode: "view"; id: string } | { mode: "edit"; id: string } | { mode: "new" };
 
 const TYPE_LABELS: Record<EntryType, string> = { login: "Logins", card: "Cards", identity: "Identities" };
-const TYPE_ICONS: Record<EntryType, string> = { login: "🔑", card: "💳", identity: "🪪" };
 
 export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void; onLockedElsewhere: () => void }) {
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
@@ -100,10 +100,10 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
       <aside className="sidebar">
         <nav>
           <SidebarItem active={filter.kind === "all"} onClick={() => select({ kind: "all" })}>
-            All items
+            <Icon name="all" /> All items
           </SidebarItem>
           <SidebarItem active={filter.kind === "favorites"} onClick={() => select({ kind: "favorites" })}>
-            ★ Favorites
+            <Icon name="star" /> Favorites
           </SidebarItem>
           {(Object.keys(TYPE_LABELS) as EntryType[]).map((t) => (
             <SidebarItem
@@ -111,7 +111,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               active={filter.kind === "type" && filter.type === t}
               onClick={() => select({ kind: "type", type: t })}
             >
-              {TYPE_ICONS[t]} {TYPE_LABELS[t]}
+              <Icon name={TYPE_ICON[t]} /> {TYPE_LABELS[t]}
             </SidebarItem>
           ))}
 
@@ -136,17 +136,17 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               active={filter.kind === "tag" && filter.tag === tag}
               onClick={() => select({ kind: "tag", tag })}
             >
-              # {tag}
+              <Icon name="tag" /> {tag}
             </SidebarItem>
           ))}
 
           <h3 />
           <SidebarItem active={isTrash} onClick={() => select({ kind: "trash" })}>
-            🗑 Trash
+            <Icon name="trash" /> Trash
           </SidebarItem>
         </nav>
         <button className="lock-button" onClick={onLock}>
-          🔒 Lock
+          <Icon name="lock" /> Lock
         </button>
       </aside>
 
@@ -189,11 +189,17 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               className={pane.mode !== "none" && pane.mode !== "new" && pane.id === e.id ? "selected" : ""}
               onClick={() => setPane({ mode: "view", id: e.id })}
             >
-              <span className="icon">{TYPE_ICONS[e.entryType]}</span>
+              <span className="type-icon">
+                <Icon name={TYPE_ICON[e.entryType]} />
+              </span>
               <span className="text">
                 <span className="title">
                   {e.title || <em className="muted">Untitled</em>}
-                  {e.favorite && " ★"}
+                  {e.favorite && (
+                    <span className="fav">
+                      <Icon name="star" filled title="Favorite" />
+                    </span>
+                  )}
                 </span>
                 <span className="subtitle muted">{e.subtitle || e.urlHost}</span>
               </span>

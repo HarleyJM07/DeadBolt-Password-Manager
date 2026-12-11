@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Folder } from "../types";
+import { Icon } from "./Icon";
 
 /** The folder and every folder beneath it. */
 export function descendantsOf(folders: Folder[], id: string): Set<string> {
@@ -83,7 +84,7 @@ export function FolderSidebar({
           style={{ paddingLeft: `${0.75 + depth}rem` }}
           onClick={() => onSelect(folder.id)}
         >
-          📁 {folder.name}
+          <Icon name="folder" /> {folder.name}
         </button>
       ))}
       {selectedFolder && !editing && (

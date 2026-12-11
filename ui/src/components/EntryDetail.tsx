@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EntryView, FieldRef, Folder } from "../types";
+import { Icon } from "./Icon";
 
 /** Revealed values hide themselves after this long. */
 const REVEAL_SECONDS = 30;
@@ -50,7 +51,7 @@ export default function EntryDetail({
                 title={entry.favorite ? "Remove from favorites" : "Add to favorites"}
                 onClick={() => onAction(() => api.setFavorite(entry.id, !entry.favorite), false)}
               >
-                {entry.favorite ? "★" : "☆"}
+                <Icon name="star" filled={entry.favorite} />
               </button>
               <button onClick={onEdit}>Edit</button>
               <button className="danger" onClick={() => onAction(() => api.trashEntry(entry.id), true)}>
