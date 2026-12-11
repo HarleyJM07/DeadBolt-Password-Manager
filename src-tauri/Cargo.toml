@@ -25,6 +25,7 @@ uuid = { version = "1.29.3", features = ["serde"] }
 vault-core = { path = "../crates/vault-core" }
 platform = { path = "../crates/platform" }
 zeroize = "1.9.2"
+tauri-plugin-updater = "2.14.1"
 
 [lints]
 workspace = true

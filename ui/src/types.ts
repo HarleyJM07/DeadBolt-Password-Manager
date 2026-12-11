@@ -157,6 +157,8 @@ export interface Settings {
   autoLockMinutes: number;
   /** Quick unlock needs the master password again after this many days. */
   quickUnlockDays: number;
+  /** Check for updates at startup, at most once a day. */
+  checkForUpdates: boolean;
 }
 
 export type KeystoreKind = "windowsHello" | "secretService";
@@ -195,6 +197,23 @@ export const KEYSTORE_NAME: Record<KeystoreKind, string> = {
 
 /** Emitted by Rust when it locks the vault by itself (e.g. idle timeout). */
 export const LOCKED_EVENT = "vault-locked";
+
+/** Emitted when the startup update check finds a newer version. */
+export const UPDATE_EVENT = "update-available";
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  /** "notifyOnly" for .deb/.rpm installs and dev builds. */
+  installMode: "inApp" | "notifyOnly";
+  /** Unix seconds; 0 if never. */
+  lastCheck: number;
+  available: UpdateInfo | null;
+}
 
 export interface ApiError {
   kind:

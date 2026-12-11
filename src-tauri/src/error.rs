@@ -29,6 +29,8 @@ pub enum ApiError {
     QuickUnlockNotReady(String),
     #[error(transparent)]
     Import(#[from] vault_core::import::ImportError),
+    #[error("Couldn't update: {0}")]
+    Update(String),
     #[error("{0}")]
     Internal(String),
 }
@@ -54,9 +56,10 @@ impl ApiError {
             | Self::NoSuchField
             | Self::Invalid(_)
             | Self::Import(_) => "invalid",
-            Self::Vault(_) | Self::Keystore(KeystoreError::Failed(_)) | Self::Internal(_) => {
-                "other"
-            }
+            Self::Vault(_)
+            | Self::Keystore(KeystoreError::Failed(_))
+            | Self::Update(_)
+            | Self::Internal(_) => "other",
         }
     }
 }

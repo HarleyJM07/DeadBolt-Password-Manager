@@ -16,6 +16,7 @@ cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
+npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
 cargo run --release -p vault-core --example kdf_timing [m_kib t p]   # time Argon2 settings
 
 # quick-unlock keystore against a real, throwaway Secret Service (needs gnome-keyring);

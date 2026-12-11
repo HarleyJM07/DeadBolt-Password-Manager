@@ -7,6 +7,7 @@ mod dto;
 mod error;
 mod quick_unlock;
 mod state;
+mod updates;
 
 use std::thread;
 use std::time::Duration;
@@ -32,6 +33,7 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let config_path = app
                 .path()
@@ -45,6 +47,8 @@ pub fn run() {
                 .ok()
                 .map(|dir| dir.join("quick-unlock.json"));
             app.manage(state::AppState::load(config_path, quick_unlock_path));
+            app.manage(updates::Updates::default());
+            tauri::async_runtime::spawn(updates::check_on_startup(app.handle().clone()));
 
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -115,6 +119,9 @@ pub fn run() {
             commands::import_commit,
             commands::import_cancel,
             commands::export_backup,
+            commands::update_status,
+            commands::check_for_updates,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

@@ -29,9 +29,16 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 | Packages | Windows: MSI. Linux: AppImage + .deb (package `dead-bolt`, since Tauri kebab-cases the product name and can't override it). The MSI keeps a fixed WiX upgrade code so new versions replace old ones. |
 | Code signing | Unsigned at first (SmartScreen will warn until the installer builds reputation). The release workflow has a signing step that turns on once a certificate or Azure Trusted Signing is set up; no code changes needed. |
 | Releases | GitHub Releases, built by CI |
-| Updates | Tauri updater plugin with signed update manifests. The app checks on startup, at most once per 24 h, and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key. |
+| Updates | Tauri updater plugin. The app checks on startup, at most once per 24 h (a manual "Check now" is always available), and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key; its public key is in `tauri.conf.json`. Details below the table. |
 | Network | The updater check is the **only** network call the app ever makes. |
 | License | GPL-3.0-or-later |
+
+Update details:
+- The manifest is `latest.json` on the latest GitHub release. The request is a fixed URL with the plugin's own user agent (no app version, no identifiers); GitHub sees the IP address.
+- The check, download and install run in Rust. The webview has no updater-plugin permissions, only the app's `update_status`, `check_for_updates` and `install_update` commands.
+- Every package is verified against the update public key before install. `requireSignedVersion` is on: the signature's signed comment must name the version the manifest announces, so a tampered manifest can't pass off an older signed release as new. Only newer versions are offered (no downgrades).
+- AppImage and MSI (passive mode) update in place: the vault locks and the app restarts. `.deb` installs only announce the update, because the package manager owns those files and the plugin's fallback would ask for the user's sudo password itself.
+- Release builds set `bundle.createUpdaterArtifacts` from CI with the signing key in secrets; it is off in the checked-in config so local builds don't need the key.
 
 ## 3. Architecture
 
@@ -202,7 +209,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - [ ] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
 - [x] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds. This also stops other processes of the same user from attaching with `ptrace` or reading the app's memory through `/proc`. Windows has no equivalent yet.
 - [x] Release builds have devtools off (Tauri's `devtools` feature is not enabled), a strict CSP, and only the minimal Tauri capabilities.
-- [ ] The update manifest signature is verified before install.
+- [x] Update packages are verified against the update-signing key before install, and the signed version must match the announced one. The manifest itself is not signed, so a malicious server can still withhold updates (freeze), but can't install anything not signed with our key.
 - [ ] Dependencies are audited in CI with `cargo audit` / `cargo deny` and `npm audit`.
 - [ ] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
 

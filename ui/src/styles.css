@@ -506,3 +506,26 @@ textarea#recovery-key {
 .notice.ok {
   border-left-color: var(--accent);
 }
+.release-notes {
+  white-space: pre-wrap;
+  max-height: 12em;
+  overflow-y: auto;
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  word-break: break-all;
+}
+
+.update-notice {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.85em;
+  text-align: left;
+  cursor: pointer;
+}

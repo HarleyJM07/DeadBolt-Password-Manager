@@ -59,5 +59,17 @@
       }
     }
   },
-  "mainBinaryName": "deadbolt"
+  "mainBinaryName": "deadbolt",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMyQkU1MTVFMkMyQjA0M0MKUldROEJDc3NYbEcrd21lOFBIUDRJeVp3VGV5SWEwVlg1emxwUmpmQXJCMGFQRTJPK3luUHJJQTMK",
+      "endpoints": [
+        "https://github.com/HarleyJM07/DeadBolt-Password-Manager/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

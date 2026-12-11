@@ -16,6 +16,8 @@ import type {
   QuickUnlockStatus,
   Settings,
   Status,
+  UpdateInfo,
+  UpdateStatus,
 } from "./types";
 
 export function isApiError(e: unknown): e is ApiError {
@@ -85,4 +87,7 @@ export const api = {
   importCommit: () => invoke<number>("import_commit"),
   importCancel: () => invoke<void>("import_cancel"),
   exportBackup: (path: string, password: string) => invoke<void>("export_backup", { path, password }),
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
+  installUpdate: () => invoke<void>("install_update"),
 };

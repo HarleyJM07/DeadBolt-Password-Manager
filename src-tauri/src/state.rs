@@ -29,6 +29,10 @@ pub struct AppConfig {
     /// Quick unlock stops working this many days after the last
     /// master-password unlock.
     pub quick_unlock_days: u64,
+    /// Check for updates at startup, at most once a day.
+    pub check_for_updates: bool,
+    /// Unix seconds of the last update check, 0 if never.
+    pub last_update_check: u64,
 }
 
 impl Default for AppConfig {
@@ -39,6 +43,8 @@ impl Default for AppConfig {
             clipboard_clear_seconds: 30,
             auto_lock_minutes: 5,
             quick_unlock_days: 14,
+            check_for_updates: true,
+            last_update_check: 0,
         }
     }
 }

@@ -434,6 +434,7 @@ pub struct Settings {
     pub auto_lock_minutes: u64,
     /// 1–90.
     pub quick_unlock_days: u64,
+    pub check_for_updates: bool,
 }
 
 impl Settings {
@@ -459,6 +460,7 @@ impl From<&crate::state::AppConfig> for Settings {
             clipboard_clear_seconds: c.clipboard_clear_seconds,
             auto_lock_minutes: c.auto_lock_minutes,
             quick_unlock_days: c.quick_unlock_days,
+            check_for_updates: c.check_for_updates,
         }
     }
 }

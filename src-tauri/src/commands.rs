@@ -22,6 +22,7 @@ use crate::dto::{
 use crate::error::{ApiError, ApiResult};
 use crate::quick_unlock;
 use crate::state::{AppState, UnlockMethod};
+use crate::updates;
 
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> ApiResult<T> + Send + 'static,
@@ -312,6 +313,7 @@ pub fn update_settings(state: State<'_, AppState>, settings: Settings) -> ApiRes
         c.clipboard_clear_seconds = settings.clipboard_clear_seconds;
         c.auto_lock_minutes = settings.auto_lock_minutes;
         c.quick_unlock_days = settings.quick_unlock_days;
+        c.check_for_updates = settings.check_for_updates;
     })?;
     Ok(Settings::from(&config))
 }
@@ -577,6 +579,29 @@ fn same_file(candidate: &std::path::Path, existing: &std::path::Path) -> bool {
         (Some(a), Some(b)) => a == b,
         _ => candidate == existing,
     }
+}
+
+// ---- updates (SPEC.md §2) ---------------------------------------------------------
+
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> updates::UpdateStatus {
+    updates::UpdateStatus {
+        current_version: app.package_info().version.to_string(),
+        install_mode: updates::install_mode(),
+        last_check: app.state::<AppState>().config().last_update_check,
+        available: app.state::<updates::Updates>().available(),
+    }
+}
+
+/// A check the user asked for: runs even if automatic checks are off.
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> ApiResult<Option<updates::UpdateInfo>> {
+    updates::check(&app).await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> ApiResult<()> {
+    updates::install(&app).await
 }
 
 #[cfg(test)]

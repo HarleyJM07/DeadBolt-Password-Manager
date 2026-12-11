@@ -6,6 +6,7 @@ import EntryEditor from "./EntryEditor";
 import { FolderSidebar, descendantsOf } from "./Folders";
 import { Icon, TYPE_ICON } from "./Icon";
 import Settings from "./Settings";
+import { useAvailableUpdate } from "./Updates";
 
 export type Filter =
   | { kind: "all" }
@@ -35,6 +36,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [pane, setPane] = useState<Pane>({ mode: "none" });
+  const update = useAvailableUpdate();
   const [error, setError] = useState<{ message: string; changedOnDisk: boolean } | null>(null);
   // Bumped after every change so lists and the open entry reload.
   const [version, setVersion] = useState(0);
@@ -170,6 +172,11 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             <Icon name="trash" /> Trash
           </SidebarItem>
         </nav>
+        {update && pane.mode !== "settings" && (
+          <button className="update-notice" id="update-notice" onClick={() => setPane({ mode: "settings" })}>
+            DeadBolt {update.version} is available
+          </button>
+        )}
         <button
           className={`sidebar-item ${pane.mode === "settings" ? "active" : ""}`}
           onClick={() => setPane({ mode: "settings" })}

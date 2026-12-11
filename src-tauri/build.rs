@@ -42,6 +42,9 @@ const COMMANDS: &[&str] = &[
     "import_commit",
     "import_cancel",
     "export_backup",
+    "update_status",
+    "check_for_updates",
+    "install_update",
 ];
 
 fn main() {
