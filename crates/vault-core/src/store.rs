@@ -18,6 +18,8 @@ use sha2::{Digest, Sha256};
 /// Default number of rolling backups kept next to the vault.
 pub const DEFAULT_BACKUP_COUNT: usize = 10;
 const BACKUP_DIR: &str = "backups";
+/// Length of a `utc_timestamp`: `YYYYMMDDTHHMMSSmmmZ`.
+const STAMP_LEN: usize = 19;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -88,29 +90,51 @@ pub fn write(
 
 /// Backups of `path`, oldest first.
 pub fn list_backups(path: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    Ok(backups_with_keys(path)?
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect())
+}
+
+/// A backup's position in time: its timestamp, then a counter that orders
+/// several backups made within the same millisecond.
+type BackupKey = (String, u32);
+
+/// Backups with their parsed keys, oldest first. Sorted by the parsed key,
+/// not the file name, so `-10` comes after `-9`.
+fn backups_with_keys(path: &Path) -> Result<Vec<(BackupKey, PathBuf)>, StoreError> {
     let (dir, name) = split(path)?;
-    let backup_dir = dir.join(BACKUP_DIR);
     let prefix = format!("{name}.bak.");
     let mut backups = Vec::new();
-    match fs::read_dir(&backup_dir) {
+    match fs::read_dir(dir.join(BACKUP_DIR)) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry?;
-                if entry
-                    .file_name()
+                let file_name = entry.file_name();
+                if let Some(key) = file_name
                     .to_str()
-                    .is_some_and(|n| n.starts_with(&prefix))
+                    .and_then(|n| n.strip_prefix(&prefix))
+                    .and_then(parse_backup_suffix)
                 {
-                    backups.push(entry.path());
+                    backups.push((key, entry.path()));
                 }
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    // Timestamps are fixed-width UTC, so name order is age order.
     backups.sort();
     Ok(backups)
+}
+
+/// `<stamp>` or `<stamp>-<n>`. The stamp is fixed-width, so comparing stamps
+/// as strings compares them as times.
+fn parse_backup_suffix(suffix: &str) -> Option<BackupKey> {
+    let (stamp, n) = match suffix.split_once('-') {
+        Some((stamp, n)) => (stamp, n.parse().ok()?),
+        None => (suffix, 0),
+    };
+    (stamp.len() == STAMP_LEN && stamp.ends_with('Z')).then(|| (stamp.to_owned(), n))
 }
 
 fn write_backup(path: &Path, current: &[u8], keep: usize) -> Result<(), StoreError> {
@@ -118,15 +142,20 @@ fn write_backup(path: &Path, current: &[u8], keep: usize) -> Result<(), StoreErr
     let backup_dir = dir.join(BACKUP_DIR);
     create_private_dir(&backup_dir)?;
 
+    // The new backup must sort after every existing one, even if this save
+    // lands in the same millisecond or the clock went backwards. (Reusing a
+    // free name instead would let a pruned name come back as the "oldest".)
     let stamp = utc_timestamp(SystemTime::now());
-    let mut target = backup_dir.join(format!("{name}.bak.{stamp}"));
-    // Two saves within the same millisecond: add a counter.
-    let mut n = 1;
-    while target.try_exists()? {
-        target = backup_dir.join(format!("{name}.bak.{stamp}-{n}"));
-        n += 1;
-    }
-    replace_atomically(&target, current)?;
+    let (stamp, n) = match backups_with_keys(path)?.pop() {
+        Some(((newest, newest_n), _)) if newest >= stamp => (newest, newest_n + 1),
+        _ => (stamp, 0),
+    };
+    let file_name = if n == 0 {
+        format!("{name}.bak.{stamp}")
+    } else {
+        format!("{name}.bak.{stamp}-{n}")
+    };
+    replace_atomically(&backup_dir.join(file_name), current)?;
 
     let backups = list_backups(path)?;
     for old in &backups[..backups.len().saturating_sub(keep)] {
@@ -301,6 +330,44 @@ mod tests {
         let contents: Vec<_> = backups.iter().map(|p| fs::read(p).unwrap()).collect();
         assert_eq!(contents, [b"v2", b"v3", b"v4"]);
         assert_eq!(fs::read(&path).unwrap(), b"v5");
+    }
+
+    #[test]
+    fn backups_made_in_the_same_millisecond_stay_ordered() {
+        // Many saves in a tight loop share timestamps; the newest must never
+        // be pruned, and ordering must survive counters past 9.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        let mut fp = write_new(&path, b"v0").unwrap();
+        for i in 1..=25 {
+            fp = write(&path, format!("v{i}").as_bytes(), Some(&fp), 3).unwrap();
+        }
+        let contents: Vec<_> = list_backups(&path)
+            .unwrap()
+            .iter()
+            .map(|p| fs::read(p).unwrap())
+            .collect();
+        assert_eq!(
+            contents,
+            [b"v22".to_vec(), b"v23".to_vec(), b"v24".to_vec()]
+        );
+    }
+
+    #[test]
+    fn backup_names_sort_by_time_then_counter() {
+        let stamp = "20261211T081811313Z";
+        assert_eq!(parse_backup_suffix(stamp), Some((stamp.to_owned(), 0)));
+        assert_eq!(
+            parse_backup_suffix(&format!("{stamp}-10")),
+            Some((stamp.to_owned(), 10))
+        );
+        assert!(
+            parse_backup_suffix(&format!("{stamp}-10"))
+                > parse_backup_suffix(&format!("{stamp}-9"))
+        );
+        assert_eq!(parse_backup_suffix("not-a-backup"), None);
+        assert_eq!(parse_backup_suffix(&format!("{stamp}.tmp")), None);
+        assert_eq!(utc_timestamp(SystemTime::now()).len(), STAMP_LEN);
     }
 
     #[test]

@@ -185,9 +185,14 @@ pub fn passphrase(options: &PassphraseOptions) -> Result<Generated, GeneratorErr
         }
     }
 
-    // Words are chosen uniformly and the list is prefix-free, so every
-    // output is distinct: entropy is exact. The digit adds 10 values in one
-    // of `words` positions. Capitalization is fixed, so it adds nothing.
+    // Words are chosen uniformly. The list is prefix-free, and no word
+    // contains a space, so with an empty, space or "-" separator every output
+    // is distinct and the entropy is exact. (The only hyphenated words whose
+    // halves are words, drop-down and t-shirt, have halves "drop"/"t" that
+    // aren't.) A separator made of letters could, rarely, make two
+    // passphrases identical; the overstatement is a tiny fraction of a bit.
+    // The digit adds 10 values in one of `words` positions. Capitalization is
+    // fixed, so it adds nothing.
     let mut entropy_bits = options.words as f64 * (WORDLIST_LEN as f64).log2();
     if number.is_some() {
         entropy_bits += (10.0 * options.words as f64).log2();
@@ -279,6 +284,21 @@ mod tests {
                 "{} is a prefix of {}",
                 pair[0],
                 pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn hyphenated_words_cannot_make_dashed_passphrases_ambiguous() {
+        let words = wordlist();
+        let hyphenated: Vec<&str> = words.iter().copied().filter(|w| w.contains('-')).collect();
+        assert_eq!(hyphenated, ["drop-down", "felt-tip", "t-shirt", "yo-yo"]);
+        for w in hyphenated {
+            let (left, right) = w.split_once('-').unwrap();
+            assert!(!(words.contains(&left) && words.contains(&right)), "{w}");
+            assert!(
+                !words.contains(&left),
+                "{w}: a word followed by '-' could be read as {left}"
             );
         }
     }
@@ -390,8 +410,14 @@ mod tests {
 
     #[test]
     fn passphrase_respects_options() {
-        let generated = passphrase(&PassphraseOptions::default()).unwrap();
-        let words: Vec<&str> = generated.value.expose().split('-').collect();
+        // Split on a space: four EFF words contain '-' (e.g. "t-shirt"), so
+        // the default separator can't be used to split a passphrase back up.
+        let spaced = PassphraseOptions {
+            separator: " ".into(),
+            ..PassphraseOptions::default()
+        };
+        let generated = passphrase(&spaced).unwrap();
+        let words: Vec<&str> = generated.value.expose().split(' ').collect();
         assert_eq!(words.len(), 5);
         assert!(words.iter().all(|w| wordlist().contains(w)));
         assert!((generated.entropy_bits - 5.0 * 7776f64.log2()).abs() < 1e-9);
