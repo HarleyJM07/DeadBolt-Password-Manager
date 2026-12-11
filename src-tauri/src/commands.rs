@@ -14,10 +14,12 @@ use vault_core::secret::SecretString;
 use vault_core::{UnlockedVault, generator, unix_now};
 
 use crate::dto::{
-    EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, Settings, Status, VaultState,
+    EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus, Settings, Status,
+    VaultState, keystore_kind_name,
 };
 use crate::error::{ApiError, ApiResult};
-use crate::state::AppState;
+use crate::quick_unlock;
+use crate::state::{AppState, UnlockMethod};
 
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> ApiResult<T> + Send + 'static,
@@ -66,7 +68,7 @@ pub async fn create_vault(app: AppHandle, path: PathBuf, password: SecretString)
         )?)
     })
     .await?;
-    state.set_session(session)
+    state.set_session(session, UnlockMethod::Password)
 }
 
 #[tauri::command]
@@ -76,7 +78,7 @@ pub async fn open_vault(app: AppHandle, path: PathBuf, password: SecretString) -
     let session =
         blocking(move || after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
             .await?;
-    state.set_session(session)
+    state.set_session(session, UnlockMethod::Password)
 }
 
 #[tauri::command]
@@ -88,7 +90,7 @@ pub async fn unlock(app: AppHandle, password: SecretString) -> ApiResult<()> {
     let session =
         blocking(move || after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
             .await?;
-    state.set_session(session)
+    state.set_session(session, UnlockMethod::Password)
 }
 
 #[tauri::command]
@@ -305,6 +307,96 @@ pub fn update_settings(state: State<'_, AppState>, settings: Settings) -> ApiRes
     let config = state.update_config(|c| {
         c.clipboard_clear_seconds = settings.clipboard_clear_seconds;
         c.auto_lock_minutes = settings.auto_lock_minutes;
+        c.quick_unlock_days = settings.quick_unlock_days;
     })?;
     Ok(Settings::from(&config))
+}
+
+// ---- quick unlock (SPEC.md §5) ----------------------------------------------------
+
+#[tauri::command]
+pub async fn quick_unlock_status(app: AppHandle) -> QuickUnlockStatus {
+    let state = app.state::<AppState>();
+    let available = platform::keystore::available()
+        .await
+        .map(keystore_kind_name);
+    let enabled = state
+        .quick_unlock_vault_id()
+        .is_some_and(|id| state.quick_unlock_enabled(&id));
+    let ready = available.is_some() && enabled && state.quick_unlock_plan().is_ok();
+    QuickUnlockStatus {
+        available,
+        enabled,
+        ready,
+    }
+}
+
+/// Turn on quick unlock for the unlocked vault. Shows the OS prompt
+/// (Windows Hello; on Linux, maybe a keyring unlock).
+#[tauri::command]
+pub async fn enable_quick_unlock(app: AppHandle) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let vault_id = state.with_session(|s| Ok(quick_unlock::vault_id(s.header())))?;
+    let secret = platform::keystore::create(&vault_id).await?;
+    // The vault may have locked while the prompt was open.
+    let wrap = state.with_session(|s| Ok(s.quick_unlock_wrap(&secret)?));
+    drop(secret);
+    match wrap {
+        Ok(wrap) => state.add_quick_unlock(vault_id, quick_unlock::Record::new(&wrap, unix_now())),
+        Err(e) => {
+            let _ = platform::keystore::delete(&vault_id).await;
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn disable_quick_unlock(app: AppHandle) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let vault_id = state.quick_unlock_vault_id().ok_or(ApiError::Locked)?;
+    state.remove_quick_unlock(&vault_id)?;
+    platform::keystore::delete(&vault_id).await?;
+    Ok(())
+}
+
+/// Unlock with the OS keystore instead of the master password.
+#[tauri::command]
+pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let plan = match state.quick_unlock_plan() {
+        Ok(plan) => plan,
+        Err((error, stale)) => {
+            if let Some(id) = stale {
+                let _ = platform::keystore::delete(&id).await;
+            }
+            return Err(error);
+        }
+    };
+    let result = async {
+        let secret = platform::keystore::get(&plan.vault_id).await?;
+        let (path, wrap, backups) = (plan.path.clone(), plan.wrap.clone(), plan.backups);
+        blocking(move || {
+            after_unlock(UnlockedVault::open_with_quick_unlock(
+                path, &secret, &wrap, backups,
+            )?)
+        })
+        .await
+    }
+    .await;
+    match result {
+        Ok(session) => state.set_session(session, UnlockMethod::QuickUnlock),
+        Err(e) => {
+            // The keystore secret or the wrap no longer fit (password
+            // changed, keyring item deleted): turn quick unlock off.
+            if matches!(
+                e,
+                ApiError::Vault(vault_core::Error::QuickUnlockRejected)
+                    | ApiError::Keystore(platform::keystore::KeystoreError::NotFound)
+            ) {
+                let _ = state.remove_quick_unlock(&plan.vault_id);
+                let _ = platform::keystore::delete(&plan.vault_id).await;
+            }
+            Err(e)
+        }
+    }
 }

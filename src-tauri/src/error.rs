@@ -1,6 +1,7 @@
 //! The error type every command returns. Serialized for the UI as
 //! `{ kind, message }`; `kind` lets the UI react to specific cases.
 
+use platform::keystore::KeystoreError;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use vault_core::{generator::GeneratorError, model::ModelError, store::StoreError};
 
@@ -22,6 +23,10 @@ pub enum ApiError {
     Generator(#[from] GeneratorError),
     #[error("{0}")]
     Invalid(String),
+    #[error(transparent)]
+    Keystore(#[from] KeystoreError),
+    #[error("{0}")]
+    QuickUnlockNotReady(String),
     #[error("{0}")]
     Internal(String),
 }
@@ -33,10 +38,17 @@ impl ApiError {
             Self::Locked => "locked",
             Self::EntryNotFound | Self::Model(ModelError::UnknownEntry) => "notFound",
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
+            Self::Vault(vault_core::Error::QuickUnlockRejected)
+            | Self::Keystore(KeystoreError::NotFound) => "quickUnlockInvalid",
+            Self::QuickUnlockNotReady(_) => "quickUnlockNotReady",
+            Self::Keystore(KeystoreError::Cancelled) => "cancelled",
+            Self::Keystore(KeystoreError::Unavailable(_)) => "unavailable",
             Self::Vault(vault_core::Error::Store(StoreError::ChangedOnDisk)) => "changedOnDisk",
             Self::Vault(vault_core::Error::Store(StoreError::AlreadyExists)) => "alreadyExists",
             Self::Model(_) | Self::Generator(_) | Self::NoSuchField | Self::Invalid(_) => "invalid",
-            Self::Vault(_) | Self::Internal(_) => "other",
+            Self::Vault(_) | Self::Keystore(KeystoreError::Failed(_)) | Self::Internal(_) => {
+                "other"
+            }
         }
     }
 }

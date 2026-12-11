@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::Error;
-use crate::crypto::{CryptoError, KdfParams, SecretKey};
+use crate::crypto::{self, CryptoError, KdfParams, SecretKey, WrapKind, WrappedKey};
 use crate::format::{self, FormatError, VaultHeader};
 use crate::model::Vault;
 use crate::store::{self, Fingerprint};
@@ -49,13 +49,50 @@ impl UnlockedVault {
 
     /// Open and decrypt an existing vault file.
     pub fn open(path: impl Into<PathBuf>, password: &str, backups: usize) -> Result<Self, Error> {
-        let path = path.into();
+        Self::open_with(path.into(), backups, |header| {
+            match header.unlock_with_password(password) {
+                Err(FormatError::Crypto(CryptoError::Decrypt)) => Err(Error::WrongPassword),
+                other => Ok(other?),
+            }
+        })
+    }
+
+    /// Open with a quick-unlock secret from the OS keystore and the wrap
+    /// made by [`quick_unlock_wrap`](Self::quick_unlock_wrap). Fails with
+    /// [`Error::QuickUnlockRejected`] if they don't fit this vault, e.g.
+    /// because the master password changed since.
+    pub fn open_with_quick_unlock(
+        path: impl Into<PathBuf>,
+        secret: &[u8],
+        wrap: &WrappedKey,
+        backups: usize,
+    ) -> Result<Self, Error> {
+        Self::open_with(path.into(), backups, |header| {
+            let kek = quick_unlock_kek(header, secret)?;
+            crypto::unwrap_key(&kek, wrap, WrapKind::QuickUnlock)
+                .map_err(|_| Error::QuickUnlockRejected)
+        })
+    }
+
+    /// Wrap the vault key for quick unlock under a secret kept by the OS
+    /// (SPEC.md §5). The wrap is stored outside the vault file, and stops
+    /// working when the master password changes.
+    pub fn quick_unlock_wrap(&self, secret: &[u8]) -> Result<WrappedKey, Error> {
+        let kek = quick_unlock_kek(&self.header, secret)?;
+        Ok(crypto::wrap_key(&kek, &self.key, WrapKind::QuickUnlock).map_err(FormatError::from)?)
+    }
+
+    /// Read, unwrap the key with `unlock`, and decrypt. The header is not
+    /// authenticated until the payload decrypts, so `unlock` must not
+    /// trust it beyond deriving the key.
+    fn open_with(
+        path: PathBuf,
+        backups: usize,
+        unlock: impl FnOnce(&VaultHeader) -> Result<SecretKey, Error>,
+    ) -> Result<Self, Error> {
         let (bytes, fingerprint) = store::read(&path)?;
         let sealed = format::parse(&bytes)?;
-        let key = match sealed.header().unlock_with_password(password) {
-            Err(FormatError::Crypto(CryptoError::Decrypt)) => return Err(Error::WrongPassword),
-            other => other?,
-        };
+        let key = unlock(sealed.header())?;
         // Past this point a decryption failure means corruption, not a
         // wrong password: the key unwrapped correctly.
         let plaintext = sealed.open(&key)?;
@@ -123,6 +160,24 @@ impl UnlockedVault {
     }
 }
 
+/// Quick-unlock secrets must carry at least this much entropy: HKDF does
+/// no stretching.
+pub const MIN_QUICK_UNLOCK_SECRET_LEN: usize = 16;
+
+/// `KEK_qu = HKDF-SHA256(secret, info = "pwm/v1/quick-unlock" ‖ vault_id ‖
+/// password-wrap nonce)`. The nonce is fresh on every password change, so
+/// changing the password invalidates quick unlock everywhere.
+fn quick_unlock_kek(header: &VaultHeader, secret: &[u8]) -> Result<SecretKey, Error> {
+    if secret.len() < MIN_QUICK_UNLOCK_SECRET_LEN {
+        return Err(Error::QuickUnlockRejected);
+    }
+    let mut info = Vec::with_capacity(64);
+    info.extend_from_slice(b"pwm/v1/quick-unlock");
+    info.extend_from_slice(&header.vault_id);
+    info.extend_from_slice(&header.password_wrap.nonce);
+    Ok(crypto::derive_kek_from_secret(secret, &info).map_err(FormatError::from)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +216,46 @@ mod tests {
             UnlockedVault::create(&path, PW, kdf(), 2),
             Err(Error::Store(StoreError::AlreadyExists))
         ));
+    }
+
+    #[test]
+    fn quick_unlock_round_trip_and_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        add_login(&mut v, "GitHub");
+        v.save().unwrap();
+        let secret = [42u8; 32];
+        let wrap = v.quick_unlock_wrap(&secret).unwrap();
+
+        let q = UnlockedVault::open_with_quick_unlock(&path, &secret, &wrap, 0).unwrap();
+        assert_eq!(q.vault(), v.vault());
+
+        let reject = |secret: &[u8], wrap: &WrappedKey| {
+            matches!(
+                UnlockedVault::open_with_quick_unlock(&path, secret, wrap, 0),
+                Err(Error::QuickUnlockRejected)
+            )
+        };
+        assert!(reject(&[43u8; 32], &wrap), "wrong secret");
+        assert!(reject(&[42u8; 8], &wrap), "too short");
+        let mut tampered = wrap.clone();
+        tampered.ciphertext[0] ^= 1;
+        assert!(reject(&secret, &tampered), "tampered wrap");
+
+        // Bound to the vault: the same secret can't open another vault.
+        let other = dir.path().join("other.vault");
+        UnlockedVault::create(&other, PW, kdf(), 0).unwrap();
+        assert!(matches!(
+            UnlockedVault::open_with_quick_unlock(&other, &secret, &wrap, 0),
+            Err(Error::QuickUnlockRejected)
+        ));
+
+        // Changing the password invalidates it, even with the same secret.
+        v.change_password("a new password", kdf()).unwrap();
+        assert!(reject(&secret, &wrap), "after password change");
+        let fresh = v.quick_unlock_wrap(&secret).unwrap();
+        assert!(UnlockedVault::open_with_quick_unlock(&path, &secret, &fresh, 0).is_ok());
     }
 
     #[test]

@@ -104,8 +104,13 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
 1. **Master password.** Always available and always required on first unlock after the app starts.
 2. **OS biometrics/keychain quick unlock.** Opt-in per device.
    - Windows: Windows Hello (`KeyCredentialManager`). A Hello-protected key signs a fixed challenge; the signature is fed through HKDF to make the quick-unlock KEK that wraps the VK. That wrap is stored locally (in the app data dir) and **not** in the vault file.
-   - Linux: there is no standard biometric API, so this uses the Secret Service (GNOME Keyring / KWallet) through the `keyring` crate to store the quick-unlock secret. The UI must say plainly that this is protected by the OS login session, not by biometrics.
-   - Quick unlock is invalidated when the master password changes, after **14 days** without a master-password unlock (configurable), and if the user disables it.
+   - Linux: there is no standard biometric API, so this stores 32 random bytes in the Secret Service (GNOME Keyring / KWallet). The UI must say plainly that this is protected by the OS login session, not by biometrics.
+     - It talks to the Secret Service directly over the zbus already used for logind, not through the `keyring` crate, which would add a second D-Bus stack (zbus 5) and a Diffie-Hellman/AES stack.
+     - It uses the `plain` transfer algorithm. The Secret Service has no per-app access control, so any process of the user can read the item anyway; encrypting the transfer wouldn't keep it from them.
+   - The secret only yields a KEK (HKDF, bound to the vault ID and the current password wrap; see `docs/FORMAT.md`). That KEK unwraps a copy of the VK kept in `quick-unlock.json` in local, non-roaming app data. Neither half works alone.
+   - The master password is required for the first unlock after each app start; quick unlock then works for that vault until the app exits.
+   - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.
+   - Windows Hello is implemented but not yet run on Windows. Check before release: that the Hello prompt comes to the foreground over the app window, and the behaviour when Hello is set up only with a PIN.
 3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password.
 
 ### Wrong-password handling

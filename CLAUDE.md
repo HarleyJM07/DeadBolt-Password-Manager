@@ -17,6 +17,10 @@ npm run tauri dev                       # run the app (Vite dev server + Rust), 
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 cargo run --release -p vault-core --example kdf_timing [m_kib t p]   # time Argon2 settings
+
+# quick-unlock keystore against a real, throwaway Secret Service (needs gnome-keyring);
+# a private bus keeps it away from the user's own keyring
+dbus-run-session -- sh -c 'printf pw | XDG_DATA_HOME=$(mktemp -d) gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null && cargo test -p platform -- --ignored keystore'
 ```
 
 Node comes from nvm (`. ~/.nvm/nvm.sh` in non-interactive shells). Linux needs the WebKitGTK dev packages from Tauri's prerequisites.

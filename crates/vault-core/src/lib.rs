@@ -20,6 +20,10 @@ pub use session::UnlockedVault;
 pub enum Error {
     #[error("wrong password")]
     WrongPassword,
+    /// The quick-unlock secret or wrap doesn't fit this vault any more
+    /// (password changed, keystore item replaced). Re-enrol.
+    #[error("quick unlock is no longer valid for this vault")]
+    QuickUnlockRejected,
     #[error(transparent)]
     Format(#[from] format::FormatError),
     #[error(transparent)]

@@ -29,6 +29,10 @@ const COMMANDS: &[&str] = &[
     "report_activity",
     "get_settings",
     "update_settings",
+    "quick_unlock_status",
+    "enable_quick_unlock",
+    "disable_quick_unlock",
+    "quick_unlock",
 ];
 
 fn main() {

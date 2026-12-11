@@ -430,6 +430,8 @@ pub struct Settings {
     pub clipboard_clear_seconds: u64,
     /// 0 = never; otherwise 1–60.
     pub auto_lock_minutes: u64,
+    /// 1–90.
+    pub quick_unlock_days: u64,
 }
 
 impl Settings {
@@ -442,6 +444,9 @@ impl Settings {
         if self.auto_lock_minutes != 0 && !(1..=60).contains(&self.auto_lock_minutes) {
             return invalid("Auto-lock must be off or 1–60 minutes");
         }
+        if !(1..=90).contains(&self.quick_unlock_days) {
+            return invalid("Quick unlock must expire after 1–90 days");
+        }
         Ok(())
     }
 }
@@ -451,7 +456,27 @@ impl From<&crate::state::AppConfig> for Settings {
         Self {
             clipboard_clear_seconds: c.clipboard_clear_seconds,
             auto_lock_minutes: c.auto_lock_minutes,
+            quick_unlock_days: c.quick_unlock_days,
         }
+    }
+}
+
+/// What the unlock screen and settings need to know about quick unlock.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickUnlockStatus {
+    /// What this machine offers: "windowsHello", "secretService", or null.
+    pub available: Option<&'static str>,
+    /// Turned on for the current vault.
+    pub enabled: bool,
+    /// Can be used right now from the locked screen.
+    pub ready: bool,
+}
+
+pub fn keystore_kind_name(kind: platform::keystore::KeystoreKind) -> &'static str {
+    match kind {
+        platform::keystore::KeystoreKind::WindowsHello => "windowsHello",
+        platform::keystore::KeystoreKind::SecretService => "secretService",
     }
 }
 

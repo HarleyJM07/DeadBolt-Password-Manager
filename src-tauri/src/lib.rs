@@ -5,6 +5,7 @@ mod clipboard;
 mod commands;
 mod dto;
 mod error;
+mod quick_unlock;
 mod state;
 
 use std::thread;
@@ -28,7 +29,13 @@ pub fn run() {
                 .app_config_dir()
                 .ok()
                 .map(|d| d.join("config.json"));
-            app.manage(state::AppState::load(config_path));
+            // Local, not roaming: quick-unlock data must stay on this device.
+            let quick_unlock_path = app
+                .path()
+                .app_local_data_dir()
+                .ok()
+                .map(|dir| dir.join("quick-unlock.json"));
+            app.manage(state::AppState::load(config_path, quick_unlock_path));
 
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -86,6 +93,10 @@ pub fn run() {
             commands::report_activity,
             commands::get_settings,
             commands::update_settings,
+            commands::quick_unlock_status,
+            commands::enable_quick_unlock,
+            commands::disable_quick_unlock,
+            commands::quick_unlock,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

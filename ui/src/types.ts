@@ -153,7 +153,25 @@ export interface Settings {
   clipboardClearSeconds: number;
   /** 0 = never. */
   autoLockMinutes: number;
+  /** Quick unlock needs the master password again after this many days. */
+  quickUnlockDays: number;
 }
+
+export type KeystoreKind = "windowsHello" | "secretService";
+
+export interface QuickUnlockStatus {
+  /** What this machine offers, if anything. */
+  available: KeystoreKind | null;
+  /** Turned on for the current vault. */
+  enabled: boolean;
+  /** Usable right now from the locked screen. */
+  ready: boolean;
+}
+
+export const KEYSTORE_NAME: Record<KeystoreKind, string> = {
+  windowsHello: "Windows Hello",
+  secretService: "the system keyring",
+};
 
 /** Emitted by Rust when it locks the vault by itself (e.g. idle timeout). */
 export const LOCKED_EVENT = "vault-locked";
@@ -167,6 +185,10 @@ export interface ApiError {
     | "changedOnDisk"
     | "alreadyExists"
     | "invalid"
+    | "quickUnlockInvalid"
+    | "quickUnlockNotReady"
+    | "cancelled"
+    | "unavailable"
     | "other";
   message: string;
 }

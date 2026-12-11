@@ -12,6 +12,7 @@ import type {
   Generated,
   PassphraseOptions,
   PasswordOptions,
+  QuickUnlockStatus,
   Settings,
   Status,
 } from "./types";
@@ -63,4 +64,9 @@ export const api = {
   reportActivity: () => invoke<void>("report_activity"),
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
+
+  quickUnlockStatus: () => invoke<QuickUnlockStatus>("quick_unlock_status"),
+  enableQuickUnlock: () => invoke<void>("enable_quick_unlock"),
+  disableQuickUnlock: () => invoke<void>("disable_quick_unlock"),
+  quickUnlock: () => invoke<void>("quick_unlock"),
 };

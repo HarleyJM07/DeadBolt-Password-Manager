@@ -3,6 +3,7 @@
 //! [`watch`] reports when the user's session locks or the machine is about
 //! to sleep, so the app can lock the vault first.
 
+pub mod keystore;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]

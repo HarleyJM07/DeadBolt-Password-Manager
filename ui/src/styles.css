@@ -423,3 +423,14 @@ label.inline {
   gap: 0.4rem 0;
   align-items: center;
 }
+
+.quick-unlock {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text);
+}

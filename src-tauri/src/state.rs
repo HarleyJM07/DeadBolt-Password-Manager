@@ -8,11 +8,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use vault_core::UnlockedVault;
 use vault_core::store::DEFAULT_BACKUP_COUNT;
+use vault_core::{UnlockedVault, unix_now};
 
 use crate::clipboard::SecretClipboard;
 use crate::error::{ApiError, ApiResult};
+use crate::quick_unlock::{self, Records};
 
 /// Non-secret settings, stored as JSON in the app config directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,6 +25,9 @@ pub struct AppConfig {
     pub clipboard_clear_seconds: u64,
     /// Lock after this many minutes without activity; 0 = never.
     pub auto_lock_minutes: u64,
+    /// Quick unlock stops working this many days after the last
+    /// master-password unlock.
+    pub quick_unlock_days: u64,
 }
 
 impl Default for AppConfig {
@@ -33,6 +37,7 @@ impl Default for AppConfig {
             backup_count: DEFAULT_BACKUP_COUNT,
             clipboard_clear_seconds: 30,
             auto_lock_minutes: 5,
+            quick_unlock_days: 14,
         }
     }
 }
@@ -81,10 +86,31 @@ struct Inner {
     config: AppConfig,
     config_path: Option<PathBuf>,
     session: Option<UnlockedVault>,
+    quick_unlock: Records,
+    /// The vault (hex ID) unlocked with its master password during this
+    /// run. Quick unlock only works for it: the password is always needed
+    /// first after the app starts (SPEC.md §5).
+    password_unlocked: Option<String>,
+}
+
+/// How a session was unlocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnlockMethod {
+    Password,
+    QuickUnlock,
+}
+
+/// Everything needed to try quick unlock, gathered under the state lock.
+#[derive(Debug)]
+pub struct QuickUnlockPlan {
+    pub path: PathBuf,
+    pub vault_id: String,
+    pub wrap: vault_core::crypto::WrappedKey,
+    pub backups: usize,
 }
 
 impl AppState {
-    pub fn load(config_path: Option<PathBuf>) -> Self {
+    pub fn load(config_path: Option<PathBuf>, quick_unlock_path: Option<PathBuf>) -> Self {
         let config = config_path
             .as_deref()
             .and_then(|p| fs::read(p).ok())
@@ -95,6 +121,8 @@ impl AppState {
                 config,
                 config_path,
                 session: None,
+                quick_unlock: Records::load(quick_unlock_path),
+                password_unlocked: None,
             }),
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
@@ -131,16 +159,24 @@ impl AppState {
     }
 
     /// Install an unlocked session and remember its path for next time.
-    pub fn set_session(&self, session: UnlockedVault) -> ApiResult<()> {
+    pub fn set_session(&self, session: UnlockedVault, method: UnlockMethod) -> ApiResult<()> {
         self.touch();
         let path = session.path().to_path_buf();
-        self.lock_inner().session = Some(session);
+        {
+            let mut inner = self.lock_inner();
+            if method == UnlockMethod::Password {
+                let id = quick_unlock::vault_id(session.header());
+                // Restarts the expiry clock. Failing to save that only
+                // makes quick unlock expire sooner, so don't fail the unlock.
+                let _ = inner.quick_unlock.password_unlocked(&id, unix_now());
+                inner.password_unlocked = Some(id);
+            }
+            inner.session = Some(session);
+        }
         self.update_config(|c| c.last_vault_path = Some(path))
             .map(|_| ())
     }
 
-    /// Drop the session (wiping keys and secrets) and clear the clipboard
-    /// if it still holds a secret we copied.
     /// Drop the decrypted vault and clear our clipboard contents. Returns
     /// whether a vault was unlocked.
     pub fn lock(&self) -> bool {
@@ -197,6 +233,80 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// The vault quick unlock applies to: the unlocked one, else the one
+    /// unlocked with its password earlier in this run.
+    pub fn quick_unlock_vault_id(&self) -> Option<String> {
+        let inner = self.lock_inner();
+        match &inner.session {
+            Some(s) => Some(quick_unlock::vault_id(s.header())),
+            None => inner.password_unlocked.clone(),
+        }
+    }
+
+    pub fn quick_unlock_enabled(&self, vault_id: &str) -> bool {
+        self.lock_inner().quick_unlock.get(vault_id).is_some()
+    }
+
+    pub fn add_quick_unlock(
+        &self,
+        vault_id: String,
+        record: quick_unlock::Record,
+    ) -> ApiResult<()> {
+        self.lock_inner().quick_unlock.insert(vault_id, record)
+    }
+
+    pub fn remove_quick_unlock(&self, vault_id: &str) -> ApiResult<()> {
+        self.lock_inner().quick_unlock.remove(vault_id)
+    }
+
+    /// Check quick unlock may be used now and gather what it needs. An
+    /// expired or malformed record is removed; the caller should then also
+    /// delete the keystore secret (returned as `Err((error, Some(id)))`).
+    pub fn quick_unlock_plan(&self) -> Result<QuickUnlockPlan, (ApiError, Option<String>)> {
+        let mut inner = self.lock_inner();
+        if inner.session.is_some() {
+            return Err((
+                ApiError::Invalid("The vault is already unlocked".into()),
+                None,
+            ));
+        }
+        let path = inner
+            .config
+            .last_vault_path
+            .clone()
+            .ok_or((ApiError::NoVault, None))?;
+        let not_ready = |why: &str| Err((ApiError::QuickUnlockNotReady(why.into()), None));
+        let Some(vault_id) = inner.password_unlocked.clone() else {
+            return not_ready("Unlock with your master password first after starting the app.");
+        };
+        let Some(record) = inner.quick_unlock.get(&vault_id).cloned() else {
+            return not_ready("Quick unlock isn't turned on for this vault.");
+        };
+        let max_days = inner.config.quick_unlock_days;
+        let wrap = match record.wrap() {
+            Some(wrap) if !record.expired(unix_now(), max_days) => wrap,
+            malformed_or_expired => {
+                let _ = inner.quick_unlock.remove(&vault_id);
+                let why = if malformed_or_expired.is_some() {
+                    format!(
+                        "Quick unlock expired: it needs your master password at least every {max_days} days. Turn it on again after unlocking."
+                    )
+                } else {
+                    "Quick unlock data was damaged. Turn it on again after unlocking.".into()
+                };
+                return Err((ApiError::QuickUnlockNotReady(why), Some(vault_id)));
+            }
+        };
+        Ok(QuickUnlockPlan {
+            path,
+            vault_id,
+            wrap,
+            backups: inner.config.backup_count,
+        })
+    }
+}
+
 fn save_config(path: &Path, config: &AppConfig) -> ApiResult<()> {
     let write = || -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
@@ -243,14 +353,14 @@ mod tests {
     fn auto_lock_respects_setting_and_session() {
         use vault_core::crypto::KdfParams;
 
-        let state = AppState::load(None);
+        let state = AppState::load(None, None);
         make_idle(&state);
         assert!(!state.lock_if_idle(), "nothing to lock without a session");
 
         let dir = tempfile::tempdir().unwrap();
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
         let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
-        state.set_session(session).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
         assert!(!state.lock_if_idle(), "just unlocked counts as activity");
 
         state.update_config(|c| c.auto_lock_minutes = 0).unwrap();
@@ -264,5 +374,66 @@ mod tests {
             state.with_session(|_| Ok(())),
             Err(ApiError::Locked)
         ));
+    }
+
+    #[test]
+    fn quick_unlock_needs_password_first_and_expires() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let records = dir.path().join("quick-unlock.json");
+        let vault = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let not_ready = |state: &AppState| {
+            matches!(
+                state.quick_unlock_plan(),
+                Err((ApiError::QuickUnlockNotReady(_), None))
+            )
+        };
+
+        // Run 1: unlock with the password, enrol, lock: quick unlock is ready.
+        let state = AppState::load(None, Some(records.clone()));
+        let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
+        let id = quick_unlock::vault_id(session.header());
+        let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        state
+            .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
+            .unwrap();
+        assert!(
+            matches!(state.quick_unlock_plan(), Err((ApiError::Invalid(_), None))),
+            "not while unlocked"
+        );
+        state.lock();
+        let plan = state.quick_unlock_plan().unwrap();
+        assert_eq!((plan.vault_id.as_str(), &plan.wrap), (id.as_str(), &wrap));
+
+        // Run 2 (app restarted): the record is still there, but the master
+        // password is needed first.
+        let state = AppState::load(None, Some(records.clone()));
+        state
+            .update_config(|c| c.last_vault_path = Some(vault.clone()))
+            .unwrap();
+        assert!(state.quick_unlock_enabled(&id));
+        assert!(not_ready(&state));
+        let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        state.lock();
+        assert!(state.quick_unlock_plan().is_ok());
+
+        // A quick unlock doesn't restart the expiry clock; past it, the
+        // record is removed and the keystore secret should be deleted too.
+        state
+            .add_quick_unlock(
+                id.clone(),
+                quick_unlock::Record::new(&wrap, unix_now() - 15 * 24 * 60 * 60),
+            )
+            .unwrap();
+        assert!(matches!(
+            state.quick_unlock_plan(),
+            Err((ApiError::QuickUnlockNotReady(_), Some(stale))) if stale == id
+        ));
+        assert!(!state.quick_unlock_enabled(&id));
+        assert!(not_ready(&state));
     }
 }
