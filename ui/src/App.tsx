@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, errorMessage } from "./api";
-import type { Status } from "./types";
+import { LOCKED_EVENT, type Status } from "./types";
 import Setup from "./components/Setup";
 import Unlock from "./components/Unlock";
 import Main from "./components/Main";
@@ -25,6 +26,14 @@ export default function App() {
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // Rust can lock on its own (idle timeout, OS lock); follow it.
+  useEffect(() => {
+    const unlisten = listen(LOCKED_EVENT, () => void refresh());
+    return () => {
+      void unlisten.then((f) => f());
+    };
   }, [refresh]);
 
   const lock = useCallback(async () => {

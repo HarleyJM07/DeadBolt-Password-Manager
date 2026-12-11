@@ -13,7 +13,9 @@ use vault_core::model::EntrySummary;
 use vault_core::secret::SecretString;
 use vault_core::{UnlockedVault, generator, unix_now};
 
-use crate::dto::{EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, Status, VaultState};
+use crate::dto::{
+    EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, Settings, Status, VaultState,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -251,4 +253,58 @@ pub fn generate_passphrase(options: generator::PassphraseOptions) -> ApiResult<G
         value: g.value,
         entropy_bits: g.entropy_bits,
     })
+}
+
+// ---- clipboard -------------------------------------------------------------------
+
+/// Copy a secret field from Rust; it never passes through the webview.
+/// Cleared after the configured delay (if unchanged) and on lock.
+#[tauri::command]
+pub fn copy_field(state: State<'_, AppState>, id: Uuid, field: FieldRef) -> ApiResult<()> {
+    let value = state.with_session(|s| {
+        let entry = s.vault().entry(id).ok_or(ApiError::EntryNotFound)?;
+        field
+            .get(entry.content())
+            .cloned()
+            .ok_or(ApiError::NoSuchField)
+    })?;
+    let clear_after = state.config().clipboard_clear_after();
+    state
+        .clipboard
+        .copy(&value, clear_after)
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// Copy a non-secret value the UI already shows (username, URL). Never
+/// auto-cleared.
+#[tauri::command]
+pub fn copy_text(state: State<'_, AppState>, value: String) -> ApiResult<()> {
+    state.touch();
+    state
+        .clipboard
+        .copy_plain(&value)
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+// ---- activity & settings ----------------------------------------------------------
+
+/// The UI reports keyboard/mouse activity (throttled) to postpone auto-lock.
+#[tauri::command]
+pub fn report_activity(state: State<'_, AppState>) {
+    state.touch();
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    Settings::from(&state.config())
+}
+
+#[tauri::command]
+pub fn update_settings(state: State<'_, AppState>, settings: Settings) -> ApiResult<Settings> {
+    settings.validate()?;
+    let config = state.update_config(|c| {
+        c.clipboard_clear_seconds = settings.clipboard_clear_seconds;
+        c.auto_lock_minutes = settings.auto_lock_minutes;
+    })?;
+    Ok(Settings::from(&config))
 }

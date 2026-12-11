@@ -24,6 +24,11 @@ const COMMANDS: &[&str] = &[
     "delete_folder",
     "generate_password",
     "generate_passphrase",
+    "copy_field",
+    "copy_text",
+    "report_activity",
+    "get_settings",
+    "update_settings",
 ];
 
 fn main() {

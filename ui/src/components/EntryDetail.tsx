@@ -144,8 +144,30 @@ function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="field">
       <div className="label">{label}</div>
-      <div className="value">{value}</div>
+      <div className="value secret">
+        <span>{value}</span>
+        <CopyButton copy={() => api.copyText(value)} />
+      </div>
     </div>
+  );
+}
+
+/** Shows "Copied" briefly after a successful copy. */
+function CopyButton({ copy, onError }: { copy: () => Promise<void>; onError?: (e: unknown) => void }) {
+  const [copied, setCopied] = useState(false);
+  const click = async () => {
+    try {
+      await copy();
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch (e) {
+      onError?.(e);
+    }
+  };
+  return (
+    <button className="link small copy" onClick={click} title="Copy">
+      {copied ? "Copied" : <Icon name="copy" />}
+    </button>
   );
 }
 
@@ -189,9 +211,13 @@ function SecretField({
       <div className="label">{label}</div>
       <div className="value secret">
         <span className={value === null ? "masked" : "revealed"}>{value ?? "••••••••"}</span>
-        <button className="link small" onClick={value === null ? reveal : hide}>
-          {value === null ? "Reveal" : "Hide"}
-        </button>
+        <span className="row">
+          <button className="link small" onClick={value === null ? reveal : hide}>
+            {value === null ? "Reveal" : "Hide"}
+          </button>
+          {/* Copied in Rust: no need to reveal first, and the value never reaches the UI. */}
+          <CopyButton copy={() => api.copyField(entryId, field)} onError={onError} />
+        </span>
       </div>
     </div>
   );

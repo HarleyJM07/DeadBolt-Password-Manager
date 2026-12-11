@@ -1,15 +1,17 @@
-//! App state shared by all commands: the remembered vault path and, while
-//! unlocked, the open [`UnlockedVault`]. Locking drops the session, which
-//! wipes the vault key and every secret field.
+//! App state shared by all commands: settings, the remembered vault path
+//! and, while unlocked, the open [`UnlockedVault`]. Locking drops the
+//! session, which wipes the vault key and every secret field.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use vault_core::UnlockedVault;
 use vault_core::store::DEFAULT_BACKUP_COUNT;
 
+use crate::clipboard::SecretClipboard;
 use crate::error::{ApiError, ApiResult};
 
 /// Non-secret settings, stored as JSON in the app config directory.
@@ -18,6 +20,10 @@ use crate::error::{ApiError, ApiResult};
 pub struct AppConfig {
     pub last_vault_path: Option<PathBuf>,
     pub backup_count: usize,
+    /// Clear a copied secret after this many seconds; 0 = only on lock.
+    pub clipboard_clear_seconds: u64,
+    /// Lock after this many minutes without activity; 0 = never.
+    pub auto_lock_minutes: u64,
 }
 
 impl Default for AppConfig {
@@ -25,13 +31,49 @@ impl Default for AppConfig {
         Self {
             last_vault_path: None,
             backup_count: DEFAULT_BACKUP_COUNT,
+            clipboard_clear_seconds: 30,
+            auto_lock_minutes: 5,
         }
+    }
+}
+
+impl AppConfig {
+    pub fn clipboard_clear_after(&self) -> Option<Duration> {
+        (self.clipboard_clear_seconds > 0)
+            .then(|| Duration::from_secs(self.clipboard_clear_seconds))
+    }
+}
+
+/// When the user last did something. Both clocks are kept: the monotonic
+/// one ignores wall-clock changes, but on Linux it stops while the machine
+/// is suspended, which the wall clock catches.
+#[derive(Debug, Clone, Copy)]
+struct Activity {
+    monotonic: Instant,
+    wall: SystemTime,
+}
+
+impl Activity {
+    fn now() -> Self {
+        Self {
+            monotonic: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    fn idle_at_least(&self, limit: Duration) -> bool {
+        let wall_idle = SystemTime::now()
+            .duration_since(self.wall)
+            .unwrap_or_default();
+        self.monotonic.elapsed() >= limit || wall_idle >= limit
     }
 }
 
 #[derive(Debug)]
 pub struct AppState {
     inner: Mutex<Inner>,
+    activity: Mutex<Activity>,
+    pub clipboard: SecretClipboard,
 }
 
 #[derive(Debug)]
@@ -54,6 +96,8 @@ impl AppState {
                 config_path,
                 session: None,
             }),
+            activity: Mutex::new(Activity::now()),
+            clipboard: SecretClipboard::default(),
         }
     }
 
@@ -67,15 +111,10 @@ impl AppState {
         self.lock_inner().config.clone()
     }
 
-    pub fn is_unlocked(&self) -> bool {
-        self.lock_inner().session.is_some()
-    }
-
-    /// Install an unlocked session and remember its path for next time.
-    pub fn set_session(&self, session: UnlockedVault) -> ApiResult<()> {
+    /// Change settings and save them.
+    pub fn update_config(&self, f: impl FnOnce(&mut AppConfig)) -> ApiResult<AppConfig> {
         let mut inner = self.lock_inner();
-        inner.config.last_vault_path = Some(session.path().to_path_buf());
-        inner.session = Some(session);
+        f(&mut inner.config);
         let Inner {
             config,
             config_path,
@@ -84,18 +123,58 @@ impl AppState {
         if let Some(path) = config_path {
             save_config(path, config)?;
         }
-        Ok(())
+        Ok(config.clone())
     }
 
+    pub fn is_unlocked(&self) -> bool {
+        self.lock_inner().session.is_some()
+    }
+
+    /// Install an unlocked session and remember its path for next time.
+    pub fn set_session(&self, session: UnlockedVault) -> ApiResult<()> {
+        self.touch();
+        let path = session.path().to_path_buf();
+        self.lock_inner().session = Some(session);
+        self.update_config(|c| c.last_vault_path = Some(path))
+            .map(|_| ())
+    }
+
+    /// Drop the session (wiping keys and secrets) and clear the clipboard
+    /// if it still holds a secret we copied.
     pub fn lock(&self) {
         self.lock_inner().session = None;
+        self.clipboard.clear_if_ours(None);
     }
 
-    /// Run `f` against the unlocked session.
+    /// Record user activity, postponing auto-lock.
+    pub fn touch(&self) {
+        *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = Activity::now();
+    }
+
+    /// Lock if auto-lock is on and the user has been idle long enough.
+    /// Returns whether it locked.
+    pub fn lock_if_idle(&self) -> bool {
+        let minutes = {
+            let inner = self.lock_inner();
+            if inner.session.is_none() {
+                return false;
+            }
+            inner.config.auto_lock_minutes
+        };
+        let activity = *self.activity.lock().unwrap_or_else(PoisonError::into_inner);
+        if minutes > 0 && activity.idle_at_least(Duration::from_secs(minutes * 60)) {
+            self.lock();
+            return true;
+        }
+        false
+    }
+
+    /// Run `f` against the unlocked session. Counts as activity.
     pub fn with_session<T>(
         &self,
         f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
     ) -> ApiResult<T> {
+        self.touch();
         let mut inner = self.lock_inner();
         let has_vault = inner.config.last_vault_path.is_some();
         match inner.session.as_mut() {
@@ -128,4 +207,63 @@ fn save_config(path: &Path, config: &AppConfig) -> ApiResult<()> {
         fs::write(path, json)
     };
     write().map_err(|e| ApiError::Internal(format!("Couldn't save settings: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_detection_uses_either_clock() {
+        let limit = Duration::from_secs(300);
+        assert!(!Activity::now().idle_at_least(limit));
+
+        // Monotonic clock says idle (normal case).
+        let old = Activity {
+            monotonic: Instant::now() - Duration::from_secs(301),
+            wall: SystemTime::now(),
+        };
+        assert!(old.idle_at_least(limit));
+
+        // Only the wall clock moved, as after a suspend on Linux.
+        let after_suspend = Activity {
+            monotonic: Instant::now(),
+            wall: SystemTime::now() - Duration::from_secs(3600),
+        };
+        assert!(after_suspend.idle_at_least(limit));
+    }
+
+    fn make_idle(state: &AppState) {
+        *state.activity.lock().unwrap() = Activity {
+            monotonic: Instant::now() - Duration::from_secs(3600),
+            wall: SystemTime::now() - Duration::from_secs(3600),
+        };
+    }
+
+    #[test]
+    fn auto_lock_respects_setting_and_session() {
+        use vault_core::crypto::KdfParams;
+
+        let state = AppState::load(None);
+        make_idle(&state);
+        assert!(!state.lock_if_idle(), "nothing to lock without a session");
+
+        let dir = tempfile::tempdir().unwrap();
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
+        state.set_session(session).unwrap();
+        assert!(!state.lock_if_idle(), "just unlocked counts as activity");
+
+        state.update_config(|c| c.auto_lock_minutes = 0).unwrap();
+        make_idle(&state);
+        assert!(!state.lock_if_idle(), "auto-lock off");
+
+        state.update_config(|c| c.auto_lock_minutes = 5).unwrap();
+        assert!(state.lock_if_idle());
+        assert!(!state.is_unlocked());
+        assert!(matches!(
+            state.with_session(|_| Ok(())),
+            Err(ApiError::Locked)
+        ));
+    }
 }

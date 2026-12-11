@@ -148,6 +148,16 @@ export interface Generated {
   entropyBits: number;
 }
 
+export interface Settings {
+  /** 0 = only on lock. */
+  clipboardClearSeconds: number;
+  /** 0 = never. */
+  autoLockMinutes: number;
+}
+
+/** Emitted by Rust when it locks the vault by itself (e.g. idle timeout). */
+export const LOCKED_EVENT = "vault-locked";
+
 export interface ApiError {
   kind:
     | "noVault"

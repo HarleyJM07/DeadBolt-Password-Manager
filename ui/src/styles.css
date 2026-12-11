@@ -258,7 +258,7 @@ label.inline {
   padding: 0.25rem 0.5rem;
 }
 .lock-button {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
 }
 
 .list {
@@ -359,6 +359,17 @@ label.inline {
   justify-content: space-between;
   align-items: flex-start;
   gap: 0.5rem;
+}
+.field .copy {
+  color: var(--muted);
+  min-width: 3.5rem;
+  text-align: right;
+}
+.field .copy:hover {
+  color: var(--accent);
+}
+.field .row {
+  gap: 0.25rem;
 }
 .field .revealed {
   font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;

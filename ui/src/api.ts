@@ -12,6 +12,7 @@ import type {
   Generated,
   PassphraseOptions,
   PasswordOptions,
+  Settings,
   Status,
 } from "./types";
 
@@ -55,4 +56,11 @@ export const api = {
     invoke<Generated>("generate_password", { options }),
   generatePassphrase: (options: PassphraseOptions) =>
     invoke<Generated>("generate_passphrase", { options }),
+
+  /** Copies in Rust: the secret never passes through this webview. */
+  copyField: (id: string, field: FieldRef) => invoke<void>("copy_field", { id, field }),
+  copyText: (value: string) => invoke<void>("copy_text", { value }),
+  reportActivity: () => invoke<void>("report_activity"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
 };

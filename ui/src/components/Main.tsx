@@ -5,6 +5,7 @@ import EntryDetail from "./EntryDetail";
 import EntryEditor from "./EntryEditor";
 import { FolderSidebar, descendantsOf } from "./Folders";
 import { Icon, TYPE_ICON } from "./Icon";
+import Settings from "./Settings";
 
 export type Filter =
   | { kind: "all" }
@@ -14,7 +15,16 @@ export type Filter =
   | { kind: "tag"; tag: string }
   | { kind: "trash" };
 
-type Pane = { mode: "none" } | { mode: "view"; id: string } | { mode: "edit"; id: string } | { mode: "new" };
+type Pane =
+  | { mode: "none" }
+  | { mode: "view"; id: string }
+  | { mode: "edit"; id: string }
+  | { mode: "new" }
+  | { mode: "settings" };
+
+/** Activity is reported at most this often; auto-lock is in minutes. */
+const ACTIVITY_REPORT_MS = 20_000;
+const ACTIVITY_EVENTS = ["keydown", "mousedown", "mousemove", "wheel", "touchstart"] as const;
 
 const TYPE_LABELS: Record<EntryType, string> = { login: "Logins", card: "Cards", identity: "Identities" };
 
@@ -40,6 +50,21 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
     },
     [onLockedElsewhere],
   );
+
+  // Tell Rust the user is active, so auto-lock waits.
+  useEffect(() => {
+    let last = 0;
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - last < ACTIVITY_REPORT_MS) return;
+      last = now;
+      api.reportActivity().catch(() => {});
+    };
+    for (const e of ACTIVITY_EVENTS) window.addEventListener(e, onActivity, { passive: true });
+    return () => {
+      for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, onActivity);
+    };
+  }, []);
 
   const isTrash = filter.kind === "trash";
   useEffect(() => {
@@ -145,6 +170,12 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             <Icon name="trash" /> Trash
           </SidebarItem>
         </nav>
+        <button
+          className={`sidebar-item ${pane.mode === "settings" ? "active" : ""}`}
+          onClick={() => setPane({ mode: "settings" })}
+        >
+          <Icon name="settings" /> Settings
+        </button>
         <button className="lock-button" onClick={onLock}>
           <Icon name="lock" /> Lock
         </button>
@@ -186,7 +217,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
           {visible.map((e) => (
             <li
               key={e.id}
-              className={pane.mode !== "none" && pane.mode !== "new" && pane.id === e.id ? "selected" : ""}
+              className={(pane.mode === "view" || pane.mode === "edit") && pane.id === e.id ? "selected" : ""}
               onClick={() => setPane({ mode: "view", id: e.id })}
             >
               <span className="type-icon">
@@ -252,6 +283,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             onError={report}
           />
         )}
+        {pane.mode === "settings" && <Settings onError={report} />}
         {pane.mode === "none" && <div className="center-screen muted">Select an item</div>}
       </section>
     </div>

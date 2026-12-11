@@ -112,7 +112,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
 - No lockout, because the file is local and an attacker would copy it anyway. The UI applies an increasing delay between attempts to slow down casual guessing.
 
 ### Auto-lock
-- After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off.
+- After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off. "Idle" means no keyboard or mouse activity in the app's window (reported to Rust at most every 20 s) and no IPC calls. Idle time is measured on both the monotonic and the wall clock, because on Linux the monotonic clock stops while suspended.
 - When the OS locks the screen, suspends or hibernates. Windows: `WTSRegisterSessionNotification` / power broadcast. Linux: logind `PrepareForSleep` and session `Lock` signals over D-Bus.
 - Locking zeroizes the decrypted vault and the VK, clears the clipboard if the app put a secret there, and tells the UI to drop all cached data.
 
@@ -147,8 +147,10 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Clipboard
 - Copying happens in Rust (`arboard`). The clipboard is auto-cleared after **30 s** by default (configurable 10–300 s or off), but only if it still holds the value the app copied.
+- The clipboard is also cleared when the vault locks, under the same "still ours" rule.
+- Copy works without revealing: the secret goes from Rust to the clipboard and never reaches the webview.
 - On Windows, set the clipboard formats that exclude the entry from clipboard history and cloud sync (`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0`).
-- On Linux, best effort for X11 and Wayland. Document the clipboard-manager caveats.
+- On Linux, clearing overwrites the clipboard with an empty string and keeps ownership, rather than releasing it. Releasing lets a clipboard manager, or the WSLg bridge to the Windows clipboard, keep serving its copy of the secret. A clipboard manager may still keep the secret in its history: that's outside the app's control, and should be documented for users.
 
 ### Import
 - **Bitwarden** unencrypted JSON export and CSV export. Map logins, cards and identities, turn folders into folders, and turn custom fields into custom fields. Skip unsupported item types (e.g. secure notes, SSH keys) and list them in a summary.

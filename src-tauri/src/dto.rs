@@ -422,6 +422,39 @@ impl EntryInput {
     }
 }
 
+/// User-editable settings (SPEC.md §8 "Settings").
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    /// 0 = only clear on lock; otherwise 10–300.
+    pub clipboard_clear_seconds: u64,
+    /// 0 = never; otherwise 1–60.
+    pub auto_lock_minutes: u64,
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<(), crate::error::ApiError> {
+        let invalid = |m: &str| Err(crate::error::ApiError::Invalid(m.to_owned()));
+        if self.clipboard_clear_seconds != 0 && !(10..=300).contains(&self.clipboard_clear_seconds)
+        {
+            return invalid("Clipboard clearing must be off or 10–300 seconds");
+        }
+        if self.auto_lock_minutes != 0 && !(1..=60).contains(&self.auto_lock_minutes) {
+            return invalid("Auto-lock must be off or 1–60 minutes");
+        }
+        Ok(())
+    }
+}
+
+impl From<&crate::state::AppConfig> for Settings {
+    fn from(c: &crate::state::AppConfig) -> Self {
+        Self {
+            clipboard_clear_seconds: c.clipboard_clear_seconds,
+            auto_lock_minutes: c.auto_lock_minutes,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedDto {

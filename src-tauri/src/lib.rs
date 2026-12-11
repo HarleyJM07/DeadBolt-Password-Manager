@@ -1,12 +1,23 @@
 //! Tauri shell around `vault-core`. See SPEC.md §3: decrypted data stays in
 //! Rust, and the webview gets metadata plus explicitly revealed fields only.
 
+mod clipboard;
 mod commands;
 mod dto;
 mod error;
 mod state;
 
-use tauri::Manager;
+use std::thread;
+use std::time::Duration;
+
+use tauri::{Emitter, Manager};
+
+/// Event sent to the UI when the backend locks the vault by itself.
+pub const LOCKED_EVENT: &str = "vault-locked";
+
+/// How often the idle check runs. Auto-lock fires within this much of the
+/// configured timeout.
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub fn run() {
     tauri::Builder::default()
@@ -18,6 +29,16 @@ pub fn run() {
                 .ok()
                 .map(|d| d.join("config.json"));
             app.manage(state::AppState::load(config_path));
+
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(IDLE_CHECK_INTERVAL);
+                    if handle.state::<state::AppState>().lock_if_idle() {
+                        let _ = handle.emit(LOCKED_EVENT, "idle");
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -43,6 +64,11 @@ pub fn run() {
             commands::delete_folder,
             commands::generate_password,
             commands::generate_passphrase,
+            commands::copy_field,
+            commands::copy_text,
+            commands::report_activity,
+            commands::get_settings,
+            commands::update_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

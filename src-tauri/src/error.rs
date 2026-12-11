@@ -21,6 +21,8 @@ pub enum ApiError {
     #[error(transparent)]
     Generator(#[from] GeneratorError),
     #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
     Internal(String),
 }
 
@@ -33,7 +35,7 @@ impl ApiError {
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
             Self::Vault(vault_core::Error::Store(StoreError::ChangedOnDisk)) => "changedOnDisk",
             Self::Vault(vault_core::Error::Store(StoreError::AlreadyExists)) => "alreadyExists",
-            Self::Model(_) | Self::Generator(_) | Self::NoSuchField => "invalid",
+            Self::Model(_) | Self::Generator(_) | Self::NoSuchField | Self::Invalid(_) => "invalid",
             Self::Vault(_) | Self::Internal(_) => "other",
         }
     }
