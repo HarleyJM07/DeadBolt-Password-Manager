@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use vault_core::crypto::{NONCE_LEN, WRAPPED_KEY_LEN, WrappedKey};
@@ -102,19 +102,9 @@ impl Records {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        write_atomic(path, &self.by_vault)
+        crate::private_file::write_json(path, &self.by_vault)
             .map_err(|e| ApiError::Internal(format!("Couldn't save quick-unlock data: {e}")))
     }
-}
-
-fn write_atomic(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let json = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, path)
 }
 
 fn hex(bytes: &[u8]) -> String {

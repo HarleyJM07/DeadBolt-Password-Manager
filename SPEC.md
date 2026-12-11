@@ -76,7 +76,7 @@ Update details:
 - KDF: **Argon2id** (`argon2` crate).
 - AEAD: **XChaCha20-Poly1305** (`chacha20poly1305` crate), with 192-bit random nonces.
 - RNG: the OS CSPRNG (`getrandom` / `OsRng`).
-- Secret memory: `zeroize` and `secrecy`. Where supported, key material is `mlock`ed (best effort).
+- Secret memory: `zeroize` and `secrecy`. Locking key pages in RAM (`mlock`/`VirtualLock`) is deferred until after v1; see `docs/THREAT_MODEL.md` (swap).
 
 ### Key hierarchy
 ```
@@ -89,7 +89,7 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
 - Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce, using a per-kind AAD label (`pwm/v1/wrap/password`, `…/recovery`, `…/quick-unlock`) so a wrap made for one kind can't be used as another.
 - The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
 - KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
-- **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header and can be changed in Settings, with a floor of m = 64 MiB and t = 2. On vault creation, a calibration step should target about 1 s of unlock time on the user's machine.
+- **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header, so they can change later without a format change, with a floor of m = 64 MiB and t = 2. After v1: a calibration step at vault creation (targeting about 1 s of unlock time) and a Settings control to change them.
 - **Recovery key:** offered during onboarding and can be created, replaced or removed later in Settings. It is 256 bits of randomness shown as 56 Base32 characters in 14 groups of 4 (`XXXX-XXXX-…`), including a 24-bit checksum that catches typos, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2; the KEK is bound to the vault ID. Exact encoding and derivation: `docs/FORMAT.md`.
   - It is the one secret the webview receives without a reveal: it has to be shown to the user, once, right after it is created. The UI drops it when the user confirms they saved it.
   - A password change doesn't affect it; replacing it invalidates the old one.
@@ -126,7 +126,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
 - **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password.
 
 ### Wrong-password handling
-- No lockout, because the file is local and an attacker would copy it anyway. The UI applies an increasing delay between attempts to slow down casual guessing.
+- No lockout, because the file is local and an attacker would copy it anyway. The backend adds a growing wait before each master-password attempt after three wrong ones in a row (1 s, 2 s, 4 s, … capped at 30 s; reset by a success). Attempts run one at a time, so the webview can't skip the wait by sending several at once. It only slows guessing through the app.
 
 ### Auto-lock
 - After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off. "Idle" means no keyboard or mouse activity in the app's window (reported to Rust at most every 20 s) and no IPC calls. Idle time is measured on both the monotonic and the wall clock, because on Linux the monotonic clock stops while suspended.
@@ -194,7 +194,8 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ### Vault file safety
 - **Atomic writes:** write to `vault.tmp`, fsync, rename over the original, then fsync the directory (Linux).
 - **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file.
-- Single-instance lock on the vault file, so two app instances cannot write it at the same time.
+- Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
+- The app's own files (`config.json`, `quick-unlock.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).
 - If the file on disk changed since it was loaded (e.g. through user-managed sync), warn the user and refuse to overwrite it silently.
 
 ## 8. UX Flows
@@ -205,13 +206,13 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
 
 ## 9. Security Requirements (checklist)
-- [ ] No secret ever appears in logs, panics, error messages, or IPC metadata responses.
-- [ ] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
+- [x] No secret ever appears in logs, panics, error messages, or IPC metadata responses. (The app has no logging; import and recovery-key errors are tested not to quote input.)
+- [x] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
 - [x] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds. This also stops other processes of the same user from attaching with `ptrace` or reading the app's memory through `/proc`. Windows has no equivalent yet.
 - [x] Release builds have devtools off (Tauri's `devtools` feature is not enabled), a strict CSP, and only the minimal Tauri capabilities.
 - [x] Update packages are verified against the update-signing key before install, and the signed version must match the announced one. The manifest itself is not signed, so a malicious server can still withhold updates (freeze), but can't install anything not signed with our key.
-- [ ] Dependencies are audited in CI with `cargo audit` / `cargo deny` and `npm audit`.
-- [ ] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
+- [x] Dependencies are audited in CI with `cargo audit` and `npm audit` (`cargo deny` not adopted).
+- [x] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
 
 ## 10. Testing & Quality
 - Unit tests for crypto round-trips, wrong keys, tampered header or payload, and nonce uniqueness.
@@ -219,10 +220,11 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Fuzz targets for the vault parser and the Bitwarden importers.
 - Property tests for the generator (length, character classes, distribution sanity).
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
-- Frontend: component tests (Vitest + Testing Library) and a few end-to-end smoke tests (WebdriverIO with tauri-driver) on Windows and Linux CI.
+- Frontend: component tests (Vitest + Testing Library) and a few end-to-end smoke tests with tauri-driver on Windows and Linux CI. **Not built yet**: v1 relies on the Rust tests plus manual end-to-end runs; adding these is the first item after v1.
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend lint and tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
+- After v1: `mlock` of key memory, Argon2 calibration and KDF settings, frontend/e2e tests in CI, a Windows equivalent of the Linux non-dumpable flag.
 - Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.

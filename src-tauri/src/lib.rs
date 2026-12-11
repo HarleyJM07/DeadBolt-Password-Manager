@@ -5,8 +5,11 @@ mod clipboard;
 mod commands;
 mod dto;
 mod error;
+mod instance;
+mod private_file;
 mod quick_unlock;
 mod state;
+mod throttle;
 mod updates;
 
 use std::thread;
@@ -20,6 +23,21 @@ pub const LOCKED_EVENT: &str = "vault-locked";
 /// How often the idle check runs. Auto-lock fires within this much of the
 /// configured timeout.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// A second copy was started: hide its window, say so, and quit before it
+/// starts any background work.
+fn already_running(app: &tauri::AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let handle = app.clone();
+    app.dialog()
+        .message("DeadBolt is already running. Switch to its window to use it.")
+        .title("DeadBolt")
+        .kind(MessageDialogKind::Info)
+        .show(move |_| handle.exit(0));
+}
 
 pub fn run() {
     // Debug builds stay dumpable so a debugger can attach.
@@ -48,6 +66,24 @@ pub fn run() {
                 .map(|dir| dir.join("quick-unlock.json"));
             app.manage(state::AppState::load(config_path, quick_unlock_path));
             app.manage(updates::Updates::default());
+
+            let lock_path = app
+                .path()
+                .app_local_data_dir()
+                .ok()
+                .map(|dir| dir.join("instance.lock"));
+            match lock_path.map(|p| instance::acquire(&p)) {
+                Some(Ok(Some(lock))) => {
+                    app.manage(lock);
+                }
+                Some(Ok(None)) => {
+                    already_running(app.handle());
+                    return Ok(());
+                }
+                // Can't tell (no data dir, odd filesystem): carry on.
+                None | Some(Err(_)) => {}
+            }
+
             tauri::async_runtime::spawn(updates::check_on_startup(app.handle().clone()));
 
             let handle = app.handle().clone();

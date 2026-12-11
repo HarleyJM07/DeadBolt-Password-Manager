@@ -1,0 +1,123 @@
+# DeadBolt threat model
+
+What DeadBolt protects, from whom, how, and where the protection stops. `SPEC.md` has the design; `docs/FORMAT.md` has the file format. This document describes v1 as built. Report security problems privately (see the README), not in public issues.
+
+## What is protected
+
+| Asset | Where it lives |
+|---|---|
+| Vault contents: entries, folders, tags, Trash, titles and usernames included | Encrypted in the `.vault` file; decrypted only in the app's Rust process while unlocked |
+| Master password | Typed into the window; never stored |
+| Vault key (VK), 256-bit random | Wrapped (encrypted) in the vault header; in Rust memory while unlocked |
+| Recovery key, if created | Shown once; on paper or wherever the user keeps it |
+| Quick-unlock secret, if enabled | OS keystore (Secret Service on Linux, Windows Hello key on Windows) |
+
+Everything in the vault is encrypted, not just passwords: someone with the file learns nothing about which sites you have accounts on.
+
+## Who we defend against
+
+In scope:
+
+1. **Someone who has a copy of the vault file**: a stolen laptop or disk, a synced folder or cloud backup, a USB stick, the rolling backups next to the vault, or an exported backup.
+2. **Other non-admin users on the same computer.**
+3. **A malicious or compromised update server, or a network attacker** between DeadBolt and GitHub.
+4. **Hostile input files**: a crafted `.vault` file or a crafted Bitwarden export opened in DeadBolt.
+
+Out of scope (DeadBolt can't defend against these; nothing running on the same account can):
+
+- **Malware running as your user.** It can log keystrokes, read the screen and clipboard, read process memory of the web renderer, and (see below) use quick unlock on Linux.
+- **An administrator, root, or a compromised OS kernel.**
+- **Someone using your computer while the vault is unlocked.** Auto-lock limits the window.
+- **A weak master password combined with a stolen file.** Argon2 slows guessing; it can't make `password123` safe.
+- **Forgetting the master password without a recovery key.** There is no backdoor, by design.
+
+## 1. Someone with the vault file
+
+**Protections**
+- The payload is encrypted with XChaCha20-Poly1305 under the VK. The whole header (KDF settings, key wraps) is authenticated as associated data, so any change to the file is detected and rejected; nothing is decrypted from a tampered file.
+- The VK is wrapped with a key derived from the master password by Argon2id (256 MiB, 3 passes, 4 lanes by default). Every password guess costs that much memory and time, and the work can't be shared across vaults (per-vault random salt).
+- The recovery-key wrap uses a 256-bit random key: not guessable.
+- The plaintext is padded to a multiple of 4 KiB before encryption, hiding the exact size of the vault.
+- Quick-unlock data is never in the vault file, so a copied file can only be opened with the master password or recovery key.
+
+**What the file still reveals** (the header is plaintext): that it is a DeadBolt vault, a random vault ID, the Argon2 settings, the creation time, and the app version that wrote it. The file's size (to within 4 KiB) and modification time are visible as with any file.
+
+**Residual risks**
+- **Offline guessing.** The file can be copied and attacked on fast hardware with no limit on attempts. Only the master password's strength and Argon2's cost stand in the way. Use a long passphrase; the built-in generator makes good ones.
+- **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key, if you replaced it). If you changed the password because the old one leaked, delete the backups too.
+- **Exported backups** are protected only by the password chosen at export time, which may be weaker than the master password. The recovery key doesn't open them.
+
+## 2. Other users on the same computer
+
+**Protections**
+- On Linux the vault, its backups, `config.json` and `quick-unlock.json` are created readable only by you (0600, folders 0700). On Windows they live under your profile, which other users can't read.
+- Other users can't read the app's memory, your clipboard, or your Secret Service (Linux) or Windows Hello keys.
+- In release builds on Linux the app process is marked non-dumpable: a crash writes no core file with decrypted secrets, and even processes running as *you* can't attach a debugger to it or read its memory through `/proc` (root still can).
+
+**Residual risks**
+- A vault saved somewhere world-readable by your own choice (a shared folder) is only as safe as case 1.
+- `config.json` names the last vault's path; `quick-unlock.json` lists enrolled vault IDs and enrollment times. Neither holds anything that unlocks a vault.
+
+## 3. Update server and network
+
+The update check is the only network connection DeadBolt makes. It can be turned off in Settings.
+
+**Protections**
+- Every update package must carry a valid signature from the DeadBolt update key; the app has the public key built in. A package that doesn't verify is never installed.
+- The signature covers the version it was made for, and the app checks it against the version the server announces (`requireSignedVersion`). A tampered server can't present an older, genuinely signed release as a new one to roll users back to a known-vulnerable version. Only newer versions are offered.
+- The check and install run in Rust; the web view has no access to the updater.
+- The request goes to a fixed GitHub URL over HTTPS and carries no identifiers: no vault data, no app version, no device ID. GitHub sees your IP address.
+- Releases are built by CI. The signing key is held in a GitHub environment that needs the maintainer's approval for each release and only allows version tags; release builds use no caches; CI actions are pinned to commit SHAs. Releases are created as drafts and only reach users when published.
+
+**Residual risks**
+- **Freeze.** The update manifest itself isn't signed, so an attacker who controls the response can hide updates from you. They can't make you install anything unsigned.
+- **Compromise of the update key or the maintainer's GitHub account** would allow a malicious signed update. The environment approval narrows this to someone who can also approve releases.
+- **`.deb` installs** don't update themselves; they show that an update exists and leave installing to you.
+- **Windows installers are unsigned** for now, so Windows SmartScreen will warn, and you can't verify the publisher through Windows. Verify downloads with `SHA256SUMS.txt` from the release page.
+
+## 4. Hostile files
+
+**Protections**
+- The vault parser bounds-checks everything before using it: Argon2 settings from a header are limited (64 MiB–2 GiB memory, 2–64 passes, 1–16 lanes), so a crafted file can't exhaust memory or CPU. Unknown versions and header fields are rejected. The parser is fuzzed and covered by test vectors.
+- Nothing in a header is trusted until the file decrypts with your key.
+- Bitwarden imports are parsed in Rust with a 64 MiB limit, fuzzed, and staged: nothing is added until you confirm the preview. Parse errors give a line and column only, never the file's text.
+- Imported text is shown as text; the UI never renders vault data as HTML.
+
+## The app's internal boundary: the web view
+
+The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that is treated as less trusted than the Rust core:
+- It loads only DeadBolt's own bundled files, under a strict Content Security Policy (no remote content, no inline scripts). It has no file-system, shell or network access, only DeadBolt's own commands.
+- Lists and search results carry no secrets. A password, card number or similar reaches the web view only when you click to reveal it, and copying goes from Rust straight to the clipboard without passing through the web view.
+
+**Residual risks**
+- If the web view were compromised while the vault is unlocked (for example through a WebKit bug), it could call the same commands the UI does, including revealing every secret. The design keeps secrets out of the web view's *routine* data; it doesn't stop an attacker who controls the web view.
+- The master password, revealed fields and fields you are editing pass through the web view's JavaScript, which runs in a separate renderer process. Its memory can't be wiped reliably (strings are garbage-collected), and that process isn't covered by the non-dumpable flag.
+
+## Memory, disk and clipboard
+
+- Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard) can't be wiped.
+- **Swap and hibernation**: DeadBolt doesn't yet lock its memory into RAM, so the OS may write secrets to swap or a hibernation file. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
+- **Windows crash reports**: there's no Windows equivalent of the Linux non-dumpable flag yet. If Windows Error Reporting is configured to keep full crash dumps, a crash while unlocked could write secrets to disk.
+- **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock, if it still holds what DeadBolt copied). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, a clipboard manager may keep its own history of copied passwords; DeadBolt can't stop that. Turn off history in your clipboard manager or exclude DeadBolt from it.
+
+## Locking
+
+- The vault locks after a period of inactivity (5 minutes by default), when the session or screen locks, and before the computer sleeps. Locking drops the decrypted vault and clears the clipboard if it still holds a copied secret.
+- After three wrong master passwords in a row, each further try waits longer (1 s, 2 s, 4 s, … up to 30 s). This only slows guessing through the app; someone with a copy of the file isn't affected (see case 1).
+- Only one copy of DeadBolt runs at a time.
+
+## Quick unlock
+
+Quick unlock trades some protection for convenience; it is off by default.
+- The master password is always required the first time after the app starts, and again after 14 days (configurable, 1–90), and whenever the master password changes.
+- **Linux**: the secret is stored in the Secret Service (GNOME Keyring / KWallet), which is protected by your login session, not by biometrics. Any program running as you can read that secret and, with `quick-unlock.json`, open the vault without the master password. The "password first after each start" rule is enforced by DeadBolt, not by cryptography, so it doesn't bind such a program. Don't enable quick unlock if you are worried about software running under your account.
+- **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN. Windows Hello support hasn't yet been tested on real Windows hardware.
+- Neither the keystore secret nor `quick-unlock.json` is useful alone, and neither is ever part of the vault file or its backups.
+
+## Known gaps, planned after v1
+
+- Locking key memory into RAM (`mlock` / `VirtualLock`).
+- A Windows counterpart to the Linux non-dumpable flag.
+- Per-machine Argon2 calibration and a setting to raise its cost.
+- Automated UI and end-to-end tests in CI.
+- Code-signed Windows installers.

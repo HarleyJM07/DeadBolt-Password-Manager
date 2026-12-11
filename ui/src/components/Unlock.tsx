@@ -17,6 +17,8 @@ export default function Unlock({
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState("");
+  // Wrong master passwords in a row; the backend adds a growing wait after 3.
+  const [failures, setFailures] = useState(0);
 
   const recover = async (e: FormEvent) => {
     e.preventDefault();
@@ -72,9 +74,12 @@ export default function Unlock({
     try {
       await api.unlock(password);
       setPassword("");
+      setFailures(0);
       onUnlocked();
     } catch (err) {
-      setError(isApiError(err) && err.kind === "wrongPassword" ? "Wrong password." : errorMessage(err));
+      const wrong = isApiError(err) && err.kind === "wrongPassword";
+      if (wrong) setFailures((n) => n + 1);
+      setError(wrong ? "Wrong password." : errorMessage(err));
       setPassword("");
     } finally {
       setBusy(false);
@@ -136,6 +141,9 @@ export default function Unlock({
           onChange={(e) => setPassword(e.target.value)}
         />
         {error && <p className="error">{error}</p>}
+        {failures >= 3 && (
+          <p className="hint muted">After several wrong tries, each new try waits a little longer.</p>
+        )}
         {quick?.ready && quick.available && (
           <button type="button" className="quick-unlock" onClick={quickUnlock} disabled={busy}>
             Unlock with {KEYSTORE_NAME[quick.available]}

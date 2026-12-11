@@ -15,6 +15,7 @@ use vault_core::{UnlockedVault, unix_now};
 use crate::clipboard::SecretClipboard;
 use crate::error::{ApiError, ApiResult};
 use crate::quick_unlock::{self, Records};
+use crate::throttle::PasswordThrottle;
 
 /// Non-secret settings, stored as JSON in the app config directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +87,7 @@ pub struct AppState {
     inner: Mutex<Inner>,
     activity: Mutex<Activity>,
     pub clipboard: SecretClipboard,
+    pub password_throttle: PasswordThrottle,
 }
 
 #[derive(Debug)]
@@ -142,6 +144,7 @@ impl AppState {
             }),
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
+            password_throttle: PasswordThrottle::default(),
         }
     }
 
@@ -371,14 +374,8 @@ impl AppState {
 }
 
 fn save_config(path: &Path, config: &AppConfig) -> ApiResult<()> {
-    let write = || -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_vec_pretty(config).map_err(std::io::Error::other)?;
-        fs::write(path, json)
-    };
-    write().map_err(|e| ApiError::Internal(format!("Couldn't save settings: {e}")))
+    crate::private_file::write_json(path, config)
+        .map_err(|e| ApiError::Internal(format!("Couldn't save settings: {e}")))
 }
 
 #[cfg(test)]

@@ -60,3 +60,4 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 - Vault file writes are atomic (temp file + fsync + rename) with rolling backups.
 - Any change to the on-disk format requires a version bump, a migration, updated `docs/FORMAT.md`, and a new test vector. Never regenerate `crates/vault-core/tests/vectors/*.vault` to make a test pass.
 - `format::SealedVault::header()` is unauthenticated until `open()` succeeds; don't make trust decisions from it.
+- `docs/THREAT_MODEL.md` states what is and isn't protected; update it with any change that affects it, including new residual risks.

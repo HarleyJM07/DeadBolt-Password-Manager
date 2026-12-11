@@ -80,9 +80,7 @@ pub async fn create_vault(app: AppHandle, path: PathBuf, password: SecretString)
 pub async fn open_vault(app: AppHandle, path: PathBuf, password: SecretString) -> ApiResult<()> {
     let state = app.state::<AppState>();
     let backups = state.config().backup_count;
-    let session =
-        blocking(move || after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
-            .await?;
+    let session = open_with_password(&app, path, password, backups).await?;
     state.set_session(session, UnlockMethod::Password)
 }
 
@@ -92,10 +90,24 @@ pub async fn unlock(app: AppHandle, password: SecretString) -> ApiResult<()> {
     let config = state.config();
     let path = config.last_vault_path.ok_or(ApiError::NoVault)?;
     let backups = config.backup_count;
-    let session =
-        blocking(move || after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
-            .await?;
+    let session = open_with_password(&app, path, password, backups).await?;
     state.set_session(session, UnlockMethod::Password)
+}
+
+/// Every master-password unlock goes through the wrong-password throttle.
+async fn open_with_password(
+    app: &AppHandle,
+    path: PathBuf,
+    password: SecretString,
+    backups: usize,
+) -> ApiResult<UnlockedVault> {
+    let app = app.clone();
+    blocking(move || {
+        app.state::<AppState>()
+            .password_throttle
+            .attempt(|| after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
+    })
+    .await
 }
 
 #[tauri::command]
