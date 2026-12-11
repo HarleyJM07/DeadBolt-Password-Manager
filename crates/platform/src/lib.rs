@@ -1,0 +1,45 @@
+//! OS integrations that need platform APIs (SPEC.md §5, "Auto-lock").
+//!
+//! [`watch`] reports when the user's session locks or the machine is about
+//! to sleep, so the app can lock the vault first.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+/// Something that should lock the vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OsEvent {
+    /// The screen or session was locked.
+    SessionLocked,
+    /// The machine is about to suspend or hibernate.
+    Suspending,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("OS lock/sleep notifications unavailable: {0}")]
+pub struct PlatformError(String);
+
+/// Watch for [`OsEvent`]s and call `on_event` for each.
+///
+/// - Linux: listens to systemd-logind over D-Bus. The returned future does
+///   the watching and only finishes if that fails; run it on a tokio
+///   runtime (zbus uses the ambient one).
+/// - Windows: runs a hidden notification window on its own thread; the
+///   future finishes once that thread has started.
+/// - Elsewhere: not supported; returns an error.
+pub async fn watch<F>(on_event: F) -> Result<(), PlatformError>
+where
+    F: Fn(OsEvent) + Send + Sync + 'static,
+{
+    #[cfg(target_os = "linux")]
+    return linux::watch(on_event).await;
+    #[cfg(windows)]
+    return windows::watch(on_event);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = on_event;
+        Err(PlatformError("not supported on this OS".into()))
+    }
+}

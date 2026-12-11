@@ -39,6 +39,23 @@ pub fn run() {
                     }
                 }
             });
+
+            // Lock when the OS session locks or the machine is about to
+            // sleep. If notifications are unavailable (no logind, say),
+            // idle auto-lock still applies.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = platform::watch(move |event| {
+                    if handle.state::<state::AppState>().lock() {
+                        let reason = match event {
+                            platform::OsEvent::SessionLocked => "session-locked",
+                            platform::OsEvent::Suspending => "suspending",
+                        };
+                        let _ = handle.emit(LOCKED_EVENT, reason);
+                    }
+                })
+                .await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

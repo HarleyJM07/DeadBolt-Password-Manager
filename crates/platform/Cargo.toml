@@ -1,0 +1,31 @@
+[package]
+name = "platform"
+description = "OS integrations: lock/sleep notifications. The only crate allowed to use unsafe (Windows FFI)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version = "1.94"
+
+[dependencies]
+thiserror = "2.0.21"
+
+[lints.rust]
+# Windows notifications need raw Win32 calls. Each unsafe block carries a
+# SAFETY comment; everything else in the workspace keeps unsafe forbidden.
+unsafe_code = "allow"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_Power", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+serde = "1.0.230"

@@ -25,7 +25,7 @@ Tests use `KdfParams::insecure_for_tests()` (cfg(test) only) to keep Argon2 fast
 
 ## Architecture
 
-Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage) and `src-tauri` (IPC commands, app state). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`. A `crates/platform` crate for OS integrations (keystore, lock/sleep events, clipboard) is planned (SPEC.md §3).
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
 `src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 
@@ -40,7 +40,7 @@ Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage) 
 Model methods take `now: u64` instead of reading the clock, so tests stay deterministic.
 
 - `vault-core` must not depend on Tauri, UI, or OS-integration crates.
-- `unsafe_code` is forbidden workspace-wide; a crate that genuinely needs FFI must override this in its own `[lints]` with justification.
+- `unsafe_code` is forbidden workspace-wide. Only `platform` overrides it (Win32 FFI), with `clippy::undocumented_unsafe_blocks` on: every `unsafe` block needs a `// SAFETY:` comment. Check Windows-only code from Linux with `cargo clippy -p platform --all-targets --target x86_64-pc-windows-msvc` (needs `rustup target add x86_64-pc-windows-msvc`).
 
 ## Security invariants
 

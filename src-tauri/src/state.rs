@@ -141,9 +141,12 @@ impl AppState {
 
     /// Drop the session (wiping keys and secrets) and clear the clipboard
     /// if it still holds a secret we copied.
-    pub fn lock(&self) {
-        self.lock_inner().session = None;
+    /// Drop the decrypted vault and clear our clipboard contents. Returns
+    /// whether a vault was unlocked.
+    pub fn lock(&self) -> bool {
+        let was_unlocked = self.lock_inner().session.take().is_some();
         self.clipboard.clear_if_ours(None);
+        was_unlocked
     }
 
     /// Record user activity, postponing auto-lock.
@@ -162,11 +165,7 @@ impl AppState {
             inner.config.auto_lock_minutes
         };
         let activity = *self.activity.lock().unwrap_or_else(PoisonError::into_inner);
-        if minutes > 0 && activity.idle_at_least(Duration::from_secs(minutes * 60)) {
-            self.lock();
-            return true;
-        }
-        false
+        minutes > 0 && activity.idle_at_least(Duration::from_secs(minutes * 60)) && self.lock()
     }
 
     /// Run `f` against the unlocked session. Counts as activity.

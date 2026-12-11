@@ -49,7 +49,7 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 
 ### Proposed crate/workspace layout
 - `crates/vault-core`: crypto, the file format, the vault model and import/export. It has **no Tauri dependency**, so it can be unit-tested and fuzzed on its own.
-- `crates/platform`: OS integrations (keystore/biometrics, lock and sleep events, clipboard).
+- `crates/platform`: OS integrations (lock and sleep events; keystore/biometrics to come). The only crate allowed `unsafe`, for Win32 FFI. Clipboard handling lives in `src-tauri` (`arboard`).
 - `src-tauri`: the Tauri app, IPC commands, the app state machine and the updater.
 - `ui/`: the React + TypeScript frontend (Vite).
 
@@ -113,7 +113,10 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
 
 ### Auto-lock
 - After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off. "Idle" means no keyboard or mouse activity in the app's window (reported to Rust at most every 20 s) and no IPC calls. Idle time is measured on both the monotonic and the wall clock, because on Linux the monotonic clock stops while suspended.
-- When the OS locks the screen, suspends or hibernates. Windows: `WTSRegisterSessionNotification` / power broadcast. Linux: logind `PrepareForSleep` and session `Lock` signals over D-Bus.
+- When the OS locks the screen, suspends or hibernates.
+  - Windows: a hidden top-level window gets `WM_WTSSESSION_CHANGE`/`WTS_SESSION_LOCK` (via `WTSRegisterSessionNotification`) and `WM_POWERBROADCAST`/`PBT_APMSUSPEND`. Modern Standby sends no suspend message; the session locks when the screen turns off, which the lock notification catches.
+  - Linux: systemd-logind over the system D-Bus: `Manager.PrepareForSleep(true)`, the session's `Lock` signal, and the session's `LockedHint` turning true (GNOME/KDE screen lockers set this rather than sending `Lock`). Match rules require the sender to be `org.freedesktop.login1`, so other programs can't fake these. The session is the one the process belongs to, else the user's display session (looked up by UID).
+  - If notifications are unavailable (no logind, for example), idle auto-lock still applies.
 - Locking zeroizes the decrypted vault and the VK, clears the clipboard if the app put a secret there, and tells the UI to drop all cached data.
 
 ## 6. Data Model
