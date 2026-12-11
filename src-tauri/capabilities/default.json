@@ -1,0 +1,34 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The only permissions the main window gets: this app's own commands, and the open/save file dialogs for choosing a vault. No filesystem, shell or HTTP access.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-app-status",
+    "allow-create-vault",
+    "allow-open-vault",
+    "allow-unlock",
+    "allow-lock",
+    "allow-overwrite-vault-file",
+    "allow-list-entries",
+    "allow-list-folders",
+    "allow-list-tags",
+    "allow-get-entry",
+    "allow-reveal-field",
+    "allow-save-entry",
+    "allow-set-favorite",
+    "allow-trash-entry",
+    "allow-restore-entry",
+    "allow-delete-entry",
+    "allow-empty-trash",
+    "allow-create-folder",
+    "allow-rename-folder",
+    "allow-delete-folder",
+    "allow-generate-password",
+    "allow-generate-passphrase",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

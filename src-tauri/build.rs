@@ -1,0 +1,35 @@
+/// Every IPC command. Listing them here makes Tauri generate an
+/// `allow-<command>` permission for each, and refuse any command that a
+/// capability file doesn't explicitly allow.
+const COMMANDS: &[&str] = &[
+    "app_status",
+    "create_vault",
+    "open_vault",
+    "unlock",
+    "lock",
+    "overwrite_vault_file",
+    "list_entries",
+    "list_folders",
+    "list_tags",
+    "get_entry",
+    "reveal_field",
+    "save_entry",
+    "set_favorite",
+    "trash_entry",
+    "restore_entry",
+    "delete_entry",
+    "empty_trash",
+    "create_folder",
+    "rename_folder",
+    "delete_folder",
+    "generate_password",
+    "generate_passphrase",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
+}

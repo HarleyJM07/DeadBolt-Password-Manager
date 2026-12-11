@@ -1,0 +1,56 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, errorMessage } from "./api";
+import type { Status } from "./types";
+import Setup from "./components/Setup";
+import Unlock from "./components/Unlock";
+import Main from "./components/Main";
+
+/**
+ * Top-level state machine: setup → locked ⇄ unlocked. Locking unmounts
+ * <Main>, which drops every piece of vault data the UI was holding.
+ */
+export default function App() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [choosingVault, setChoosingVault] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await api.status());
+      setChoosingVault(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const lock = useCallback(async () => {
+    await api.lock();
+    await refresh();
+  }, [refresh]);
+
+  if (error) return <div className="center-screen error">{error}</div>;
+  if (!status) return <div className="center-screen muted">Loading…</div>;
+
+  if (status.state === "noVault" || choosingVault) {
+    return (
+      <Setup
+        onDone={refresh}
+        onCancel={status.state === "locked" ? () => setChoosingVault(false) : undefined}
+      />
+    );
+  }
+  if (status.state === "locked") {
+    return (
+      <Unlock
+        vaultPath={status.vaultPath}
+        onUnlocked={refresh}
+        onOpenOther={() => setChoosingVault(true)}
+      />
+    );
+  }
+  return <Main onLock={lock} onLockedElsewhere={refresh} />;
+}

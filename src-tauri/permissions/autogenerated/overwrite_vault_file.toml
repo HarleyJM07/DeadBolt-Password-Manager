@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overwrite-vault-file"
+description = "Enables the overwrite_vault_file command without any pre-configured scope."
+commands.allow = ["overwrite_vault_file"]
+
+[[permission]]
+identifier = "deny-overwrite-vault-file"
+description = "Denies the overwrite_vault_file command without any pre-configured scope."
+commands.deny = ["overwrite_vault_file"]

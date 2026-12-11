@@ -1,0 +1,119 @@
+import { useState, type FormEvent } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { api, errorMessage } from "../api";
+
+const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
+const MIN_PASSWORD_LENGTH = 8;
+
+/** First run, or "Open a different vault": create a new vault or open one. */
+export default function Setup({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+  const [mode, setMode] = useState<"create" | "open">("create");
+  const [path, setPath] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const switchMode = (m: "create" | "open") => {
+    setMode(m);
+    setPath(null);
+    setPassword("");
+    setConfirm("");
+    setError(null);
+  };
+
+  const choose = async () => {
+    const picked =
+      mode === "create"
+        ? await save({ defaultPath: "passwords.vault", filters: FILTERS })
+        : await open({ multiple: false, directory: false, filters: FILTERS });
+    if (typeof picked === "string") {
+      setPath(mode === "create" && !picked.endsWith(".vault") ? `${picked}.vault` : picked);
+    }
+  };
+
+  const tooShort = mode === "create" && password.length < MIN_PASSWORD_LENGTH;
+  const mismatch = mode === "create" && password !== confirm;
+  const canSubmit = !!path && password.length > 0 && !tooShort && !mismatch && !busy;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit || !path) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === "create") await api.createVault(path, password);
+      else await api.openVault(path, password);
+      setPassword("");
+      setConfirm("");
+      onDone();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="center-screen">
+      <form className="card setup" onSubmit={submit}>
+        <h1>Password Manager</h1>
+        <div className="tabs">
+          <button type="button" className={mode === "create" ? "active" : ""} onClick={() => switchMode("create")}>
+            Create a new vault
+          </button>
+          <button type="button" className={mode === "open" ? "active" : ""} onClick={() => switchMode("open")}>
+            Open an existing vault
+          </button>
+        </div>
+
+        <label>Vault file</label>
+        <div className="row">
+          <input readOnly value={path ?? ""} placeholder="No file chosen" />
+          <button type="button" onClick={choose}>
+            {mode === "create" ? "Choose location…" : "Choose file…"}
+          </button>
+        </div>
+
+        <label htmlFor="pw">{mode === "create" ? "Master password" : "Password"}</label>
+        <input
+          id="pw"
+          type="password"
+          autoComplete={mode === "create" ? "new-password" : "current-password"}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {mode === "create" && (
+          <>
+            <label htmlFor="confirm">Confirm master password</label>
+            <input
+              id="confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+            />
+            {password && tooShort && <p className="hint error">Use at least {MIN_PASSWORD_LENGTH} characters.</p>}
+            {confirm && mismatch && <p className="hint error">The passwords don't match.</p>}
+            <p className="hint">
+              If you forget this password, the vault can't be recovered. Nobody, including the
+              makers of this app, can reset it.
+            </p>
+          </>
+        )}
+
+        {error && <p className="error">{error}</p>}
+        <div className="row end">
+          {onCancel && (
+            <button type="button" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
+          <button type="submit" className="primary" disabled={!canSubmit}>
+            {busy ? (mode === "create" ? "Creating…" : "Opening…") : mode === "create" ? "Create vault" : "Open vault"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

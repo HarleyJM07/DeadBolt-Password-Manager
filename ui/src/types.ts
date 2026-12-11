@@ -1,0 +1,162 @@
+// Mirrors src-tauri/src/dto.rs and vault-core's EntrySummary. Keep in sync.
+
+export type VaultState = "noVault" | "locked" | "unlocked";
+export type EntryType = "login" | "card" | "identity";
+
+export interface Status {
+  state: VaultState;
+  vaultPath: string | null;
+}
+
+export interface EntrySummary {
+  id: string;
+  entryType: EntryType;
+  title: string;
+  subtitle: string;
+  urlHost: string | null;
+  folderId: string | null;
+  tags: string[];
+  favorite: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  parentId: string | null;
+}
+
+export interface Address {
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+}
+
+export interface EntryView {
+  id: string;
+  entryType: EntryType;
+  title: string;
+  favorite: boolean;
+  folderId: string | null;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+  hasNotes: boolean;
+  customFields: { name: string; isSecret: boolean; value: string | null; hasValue: boolean }[];
+  login: { username: string; urls: string[]; hasPassword: boolean } | null;
+  card: {
+    cardholderName: string;
+    brand: string;
+    expMonth: number | null;
+    expYear: number | null;
+    hasNumber: boolean;
+    hasCvv: boolean;
+    hasPin: boolean;
+  } | null;
+  identity: {
+    honorific: string;
+    firstName: string;
+    middleName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+    address: Address;
+    hasDateOfBirth: boolean;
+    hasPassportNumber: boolean;
+    hasLicenseNumber: boolean;
+    hasNationalId: boolean;
+  } | null;
+}
+
+/** A secret field. Externally tagged, matching Rust's FieldRef. */
+export type FieldRef =
+  | "notes"
+  | "password"
+  | "cardNumber"
+  | "cvv"
+  | "pin"
+  | "dateOfBirth"
+  | "passportNumber"
+  | "licenseNumber"
+  | "nationalId"
+  | { custom: number };
+
+/** Secret inputs: null keeps the stored value; a string replaces it. */
+export type SecretInput = string | null;
+
+export interface EntryInput {
+  title: string;
+  favorite: boolean;
+  folderId: string | null;
+  tags: string[];
+  notes: SecretInput;
+  customFields: { name: string; isSecret: boolean; value: SecretInput; from: number | null }[];
+  kind:
+    | { login: { username: string; urls: string[]; password: SecretInput } }
+    | {
+        card: {
+          cardholderName: string;
+          brand: string;
+          expMonth: number | null;
+          expYear: number | null;
+          number: SecretInput;
+          cvv: SecretInput;
+          pin: SecretInput;
+        };
+      }
+    | {
+        identity: {
+          honorific: string;
+          firstName: string;
+          middleName: string;
+          lastName: string;
+          email: string;
+          phone: string;
+          address: Address;
+          dateOfBirth: SecretInput;
+          passportNumber: SecretInput;
+          licenseNumber: SecretInput;
+          nationalId: SecretInput;
+        };
+      };
+}
+
+export interface PasswordOptions {
+  length: number;
+  uppercase: boolean;
+  lowercase: boolean;
+  digits: boolean;
+  symbols: boolean;
+  excludeAmbiguous: boolean;
+}
+
+export interface PassphraseOptions {
+  words: number;
+  separator: string;
+  capitalize: boolean;
+  includeNumber: boolean;
+}
+
+export interface Generated {
+  value: string;
+  entropyBits: number;
+}
+
+export interface ApiError {
+  kind:
+    | "noVault"
+    | "locked"
+    | "notFound"
+    | "wrongPassword"
+    | "changedOnDisk"
+    | "alreadyExists"
+    | "invalid"
+    | "other";
+  message: string;
+}

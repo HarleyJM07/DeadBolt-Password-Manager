@@ -1,0 +1,58 @@
+// Typed wrappers over the Rust commands (src-tauri/src/commands.rs).
+// Tauri maps camelCase argument names here to snake_case parameters there.
+
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ApiError,
+  EntryInput,
+  EntrySummary,
+  EntryView,
+  FieldRef,
+  Folder,
+  Generated,
+  PassphraseOptions,
+  PasswordOptions,
+  Status,
+} from "./types";
+
+export function isApiError(e: unknown): e is ApiError {
+  return typeof e === "object" && e !== null && "kind" in e && "message" in e;
+}
+
+export function errorMessage(e: unknown): string {
+  if (isApiError(e)) return e.message;
+  return e instanceof Error ? e.message : String(e);
+}
+
+export const api = {
+  status: () => invoke<Status>("app_status"),
+  createVault: (path: string, password: string) => invoke<void>("create_vault", { path, password }),
+  openVault: (path: string, password: string) => invoke<void>("open_vault", { path, password }),
+  unlock: (password: string) => invoke<void>("unlock", { password }),
+  lock: () => invoke<void>("lock"),
+  overwriteVaultFile: () => invoke<void>("overwrite_vault_file"),
+
+  listEntries: (query: string | null, trash: boolean) =>
+    invoke<EntrySummary[]>("list_entries", { query, trash }),
+  listFolders: () => invoke<Folder[]>("list_folders"),
+  listTags: () => invoke<string[]>("list_tags"),
+  getEntry: (id: string) => invoke<EntryView>("get_entry", { id }),
+  revealField: (id: string, field: FieldRef) => invoke<string>("reveal_field", { id, field }),
+
+  saveEntry: (id: string | null, input: EntryInput) => invoke<string>("save_entry", { id, input }),
+  setFavorite: (id: string, favorite: boolean) => invoke<void>("set_favorite", { id, favorite }),
+  trashEntry: (id: string) => invoke<void>("trash_entry", { id }),
+  restoreEntry: (id: string) => invoke<void>("restore_entry", { id }),
+  deleteEntry: (id: string) => invoke<void>("delete_entry", { id }),
+  emptyTrash: () => invoke<number>("empty_trash"),
+
+  createFolder: (name: string, parentId: string | null) =>
+    invoke<string>("create_folder", { name, parentId }),
+  renameFolder: (id: string, name: string) => invoke<void>("rename_folder", { id, name }),
+  deleteFolder: (id: string) => invoke<void>("delete_folder", { id }),
+
+  generatePassword: (options: PasswordOptions) =>
+    invoke<Generated>("generate_password", { options }),
+  generatePassphrase: (options: PassphraseOptions) =>
+    invoke<Generated>("generate_passphrase", { options }),
+};

@@ -12,13 +12,21 @@ cargo clippy --workspace --all-targets  # lints; CI runs with -D warnings
 cargo test --workspace                  # all tests
 cargo test -p vault-core <test_name>    # single test in one crate
 cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz)
+
+npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
+npm run build                           # typecheck (tsc) + production frontend build into ui/dist
+npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 ```
+
+Node comes from nvm (`. ~/.nvm/nvm.sh` in non-interactive shells). Linux needs the WebKitGTK dev packages from Tauri's prerequisites.
 
 Tests use `KdfParams::insecure_for_tests()` (cfg(test) only) to keep Argon2 fast. `format` tests need parseable params, so they share one 64 MiB derivation via a `OnceLock` fixture; follow that pattern rather than adding more real KDF runs.
 
 ## Architecture
 
-Cargo workspace. Planned layout (SPEC.md §3): `crates/vault-core` (crypto, file format, data model, import/export; currently the only member), `crates/platform` (OS keystore, lock/sleep events, clipboard), `src-tauri` (IPC commands, app state), `ui/` (React).
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage) and `src-tauri` (IPC commands, app state). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`. A `crates/platform` crate for OS integrations (keystore, lock/sleep events, clipboard) is planned (SPEC.md §3).
+
+`src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 
 `vault-core` is layered; each module only uses the ones above it:
 - `crypto`: keys, Argon2id/HKDF, AEAD, key wrapping.
@@ -36,6 +44,7 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 ## Security invariants
 
 - Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust.
+- Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.
 - Vault file writes are atomic (temp file + fsync + rename) with rolling backups.
