@@ -21,6 +21,15 @@ pub const LOCKED_EVENT: &str = "vault-locked";
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub fn run() {
+    // Debug builds stay dumpable so a debugger can attach.
+    #[cfg(not(debug_assertions))]
+    if let Err(e) = platform::harden_process() {
+        // Not fatal: the vault is still encrypted at rest. Say why on stderr.
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("warning: could not disable core dumps: {e}");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

@@ -698,6 +698,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "deadbolt"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "platform",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "vault-core",
+ "zeroize",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2377,24 +2395,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "password-manager"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "platform",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
- "vault-core",
- "zeroize",
-]
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2481,6 +2481,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
+ "rustix",
  "serde",
  "thiserror 2.0.21",
  "tokio",

@@ -23,7 +23,9 @@ impl From<windows::core::Error> for KeystoreError {
 }
 
 fn key_name(vault_id: &str) -> HSTRING {
-    HSTRING::from(format!("app.pwm.desktop.quick-unlock.{vault_id}"))
+    HSTRING::from(format!(
+        "io.github.harleyjm07.deadbolt.quick-unlock.{vault_id}"
+    ))
 }
 
 fn challenge(vault_id: &str) -> Vec<u8> {

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Desktop password manager (Rust + Tauri, React/TS UI) for Windows and Linux. `SPEC.md` is the source of truth for scope, crypto design, and file format — read the relevant section before changing behavior, and update it when a decision changes.
+DeadBolt, a desktop password manager (Rust + Tauri, React/TS UI) for Windows and Linux. The app ID `io.github.harleyjm07.deadbolt` names the data folders and keystore entries: never change it. `SPEC.md` is the source of truth for scope, crypto design, and file format — read the relevant section before changing behavior, and update it when a decision changes.
 
 ## Commands
 

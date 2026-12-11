@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Password Manager",
+  "productName": "DeadBolt",
   "version": "0.1.0",
-  "identifier": "app.pwm.desktop",
+  "identifier": "io.github.harleyjm07.deadbolt",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Password Manager",
+        "title": "DeadBolt",
         "width": 1100,
         "height": 720,
         "minWidth": 760,
@@ -39,6 +39,25 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
-  }
+    ],
+    "publisher": "Harley",
+    "copyright": "Copyright © 2026 Harley. Licensed under GPL-3.0-or-later.",
+    "homepage": "https://github.com/HarleyJM07/DeadBolt-Password-Manager",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE.md",
+    "category": "Utility",
+    "shortDescription": "Offline password manager",
+    "longDescription": "DeadBolt keeps logins, payment cards and identities in one encrypted vault file on your computer. No accounts and no cloud: the only network request it makes is an optional update check.",
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    },
+    "windows": {
+      "wix": {
+        "upgradeCode": "695f840c-7b0b-446d-bb95-b366ac58ccbc"
+      }
+    }
+  },
+  "mainBinaryName": "deadbolt"
 }

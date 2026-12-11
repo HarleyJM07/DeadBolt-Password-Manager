@@ -26,7 +26,7 @@ const ITEM: &str = "org.freedesktop.Secret.Item";
 const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 
 /// Identifies our items. Placeholder app ID, like the rest (SPEC.md §12).
-const SCHEMA: &str = "app.pwm.desktop.QuickUnlock";
+const SCHEMA: &str = "io.github.harleyjm07.deadbolt.QuickUnlock";
 const SECRET_LEN: usize = 32;
 
 /// `(session, parameters, value, content_type)`.
@@ -213,7 +213,7 @@ impl Client {
         let collection = self.default_collection().await?;
         self.unlock(vec![collection.clone()]).await?;
         let label = format!(
-            "Password Manager quick unlock ({})",
+            "DeadBolt quick unlock ({})",
             vault_id.get(..8).unwrap_or(vault_id)
         );
         let props = HashMap::from([

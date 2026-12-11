@@ -1,6 +1,6 @@
 [package]
-name = "password-manager"
-description = "Desktop password manager (Tauri shell around vault-core)"
+name = "deadbolt"
+description = "DeadBolt desktop password manager (Tauri shell around vault-core)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

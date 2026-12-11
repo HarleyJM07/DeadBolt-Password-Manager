@@ -44,3 +44,48 @@ where
         Err(PlatformError("not supported on this OS".into()))
     }
 }
+
+/// Make this process harder to read from outside (SPEC.md §9). Call once at
+/// startup in release builds.
+///
+/// Linux: marks the process non-dumpable, so a crash writes no core file
+/// holding decrypted secrets and other processes of the same user can't
+/// `ptrace` it or read `/proc/<pid>/mem` (root still can). Child processes
+/// (the WebKit renderers) get their own setting when they `exec`.
+///
+/// Windows: nothing yet; see `docs/THREAT_MODEL.md`.
+pub fn harden_process() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod harden_tests {
+    #[test]
+    fn harden_process_clears_the_dumpable_flag() {
+        // In a child process: the test runner itself should stay dumpable.
+        if std::env::var_os("PLATFORM_HARDEN_CHILD").is_some() {
+            super::harden_process().unwrap();
+            assert_eq!(
+                rustix::process::dumpable_behavior().unwrap(),
+                rustix::process::DumpableBehavior::NotDumpable
+            );
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "harden_tests::harden_process_clears_the_dumpable_flag",
+                "--nocapture",
+            ])
+            .env("PLATFORM_HARDEN_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+}

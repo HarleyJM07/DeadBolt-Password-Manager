@@ -64,7 +64,7 @@ export default function Setup({
   return (
     <div className="center-screen">
       <form className="card setup" onSubmit={submit}>
-        <h1>Password Manager</h1>
+        <h1>DeadBolt</h1>
         <div className="tabs">
           <button type="button" className={mode === "create" ? "active" : ""} onClick={() => switchMode("create")}>
             Create a new vault

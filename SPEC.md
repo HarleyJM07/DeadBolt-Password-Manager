@@ -1,4 +1,4 @@
-# Password Manager — Specification (v1)
+# DeadBolt — Specification (v1)
 
 Status: draft · Last updated: 2026-12-11
 
@@ -25,7 +25,9 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 | Item | Decision |
 |---|---|
 | Platforms | Windows 10/11 (x64), Linux (x64) |
-| Packages | Windows: MSI (signed). Linux: AppImage + .deb |
+| Name | **DeadBolt**. App ID `io.github.harleyjm07.deadbolt`: it names the config and data folders and the quick-unlock keystore entries, so it must never change. The vault format keeps its internal `PWMVAULT` magic, `pwm/v1/…` labels and `.vault` extension. |
+| Packages | Windows: MSI. Linux: AppImage + .deb (package `dead-bolt`, since Tauri kebab-cases the product name and can't override it). The MSI keeps a fixed WiX upgrade code so new versions replace old ones. |
+| Code signing | Unsigned at first (SmartScreen will warn until the installer builds reputation). The release workflow has a signing step that turns on once a certificate or Azure Trusted Signing is set up; no code changes needed. |
 | Releases | GitHub Releases, built by CI |
 | Updates | Tauri updater plugin with signed update manifests. The app checks on startup, at most once per 24 h, and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key. |
 | Network | The updater check is the **only** network call the app ever makes. |
@@ -198,8 +200,8 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ## 9. Security Requirements (checklist)
 - [ ] No secret ever appears in logs, panics, error messages, or IPC metadata responses.
 - [ ] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
-- [ ] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds.
-- [ ] Release builds have devtools off, a strict CSP, and only the minimal Tauri capabilities.
+- [x] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds. This also stops other processes of the same user from attaching with `ptrace` or reading the app's memory through `/proc`. Windows has no equivalent yet.
+- [x] Release builds have devtools off (Tauri's `devtools` feature is not enabled), a strict CSP, and only the minimal Tauri capabilities.
 - [ ] The update manifest signature is verified before install.
 - [ ] Dependencies are audited in CI with `cargo audit` / `cargo deny` and `npm audit`.
 - [ ] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
@@ -214,8 +216,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend lint and tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
-- Product name, which is needed for the magic bytes, file extension, and app ID.
-- Whether to pay for an EV code-signing certificate on Windows; without one, SmartScreen will warn users.
+- Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
 - Localization: English only for v1?
