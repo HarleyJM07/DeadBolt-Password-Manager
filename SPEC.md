@@ -84,23 +84,19 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
 - **Recovery key:** offered during onboarding and can be created or rotated later. It is 256 bits of randomness shown as grouped Base32 (e.g. `XXXX-XXXX-…`) with a checksum, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2.
 
 ### Vault file format (`.vault`, version 1)
+The full byte-level layout is in `docs/FORMAT.md`. In summary:
 ```
-magic        8 bytes   "PWMVAULT"  (final name TBD)
-version      u16
-header_len   u32
-header       CBOR: {
-               kdf: { alg: "argon2id", m, t, p, salt[16] },
-               wraps: [ { kind: "password"|"recovery", nonce[24], ct[48] } ],
-               payload_nonce[24],
-               created_at, app_version
-             }
-payload      XChaCha20-Poly1305(VK, payload_nonce, CBOR(vault), AAD = magic‖version‖header)
+magic "PWMVAULT" (name TBD) ‖ version u16 LE ‖ header_len u32 LE ‖ header (CBOR)
+  ‖ payload_nonce[24] ‖ XChaCha20-Poly1305(VK, nonce, padded CBOR(vault), AAD = everything before the nonce)
+header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
+           wraps: [ { kind: "password"|"recovery", nonce[24], ct[48] } ], created_at, writer }
 ```
 - The whole header is authenticated as AAD, so any tampering with the KDF parameters or wraps is detected.
-- A fresh payload nonce is used on every save.
-- The plaintext is padded to a multiple of 4 KiB before encryption, to hide the exact size.
-- Unknown `version` values are rejected with a clear error. Format migrations must be explicit and tested.
-- The format must be documented in `docs/FORMAT.md` and covered by fuzz targets (`cargo fuzz`) for the parser.
+- A fresh payload nonce is used on every save. It sits outside the header, so a nonce never has to be chosen before encryption.
+- The plaintext is `len u64 ‖ data ‖ zeros`, padded to a multiple of 4 KiB before encryption to hide the exact size.
+- `vault_id` is a random per-vault ID, used to bind local quick-unlock data and backups to a vault.
+- Unknown `version` values and unknown header keys are rejected with a clear error. Format migrations must be explicit and tested.
+- The parser is covered by a fuzz target (`fuzz/`) and a checked-in test vector.
 
 ## 5. Unlock & Locking
 

@@ -5,3 +5,4 @@
 //! it can be unit-tested and fuzzed in isolation. See `SPEC.md` §3–§6.
 
 pub mod crypto;
+pub mod format;
