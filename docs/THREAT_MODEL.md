@@ -111,7 +111,7 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 Quick unlock trades some protection for convenience; it is off by default.
 - The master password is always required the first time after the app starts, and again after 14 days (configurable, 1–90), and whenever the master password changes.
 - **Linux**: the secret is stored in the Secret Service (GNOME Keyring / KWallet), which is protected by your login session, not by biometrics. Any program running as you can read that secret and, with `quick-unlock.json`, open the vault without the master password. The "password first after each start" rule is enforced by DeadBolt, not by cryptography, so it doesn't bind such a program. Don't enable quick unlock if you are worried about software running under your account.
-- **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN. Windows Hello support hasn't yet been tested on real Windows hardware.
+- **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN.
 - Neither the keystore secret nor `quick-unlock.json` is useful alone, and neither is ever part of the vault file or its backups.
 
 ## Known gaps, planned after v1

@@ -121,7 +121,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - The secret only yields a KEK (HKDF, bound to the vault ID and the current password wrap; see `docs/FORMAT.md`). That KEK unwraps a copy of the VK kept in `quick-unlock.json` in local, non-roaming app data. Neither half works alone.
    - The master password is required for the first unlock after each app start; quick unlock then works for that vault until the app exits.
    - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.
-   - Windows Hello is implemented but not yet run on Windows. Check before release: that the Hello prompt comes to the foreground over the app window, and the behaviour when Hello is set up only with a PIN.
+   - Windows Hello was checked by hand on Windows before v0.1.0 (from the CI-built MSI), along with locking on Win+L and sleep, and clipboard-history exclusion. There are no automated tests for these.
 3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. A recovery unlock doesn't enable quick unlock.
 - **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password.
 
