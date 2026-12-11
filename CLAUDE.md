@@ -49,7 +49,7 @@ Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage),
 Model methods take `now: u64` instead of reading the clock, so tests stay deterministic.
 
 - `vault-core` must not depend on Tauri, UI, or OS-integration crates.
-- `unsafe_code` is forbidden workspace-wide. Only `platform` overrides it (Win32 FFI), with `clippy::undocumented_unsafe_blocks` on: every `unsafe` block needs a `// SAFETY:` comment. Check Windows-only code from Linux with `cargo clippy -p platform --all-targets --target x86_64-pc-windows-msvc` (needs `rustup target add x86_64-pc-windows-msvc`).
+- `unsafe_code` is forbidden workspace-wide. Only `platform` overrides it (Win32 FFI), with `clippy::undocumented_unsafe_blocks` on: every `unsafe` block needs a `// SAFETY:` comment. Check Windows-only code from Linux with `cargo clippy -p platform --all-targets --target x86_64-pc-windows-msvc` (needs `rustup target add x86_64-pc-windows-msvc`). The app crate can't be cross-checked (its TLS stack needs a Windows C toolchain), so `platform` asserts at compile time that the futures the app awaits are `Send`, which Tauri commands require; keep that check in sync with the public async API.
 
 ## Security invariants
 

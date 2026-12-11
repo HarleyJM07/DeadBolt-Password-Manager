@@ -53,7 +53,9 @@ impl RecoveryKey {
         bytes[KEY_LEN..].copy_from_slice(&checksum(self.0.as_bytes()));
 
         let mut out = Zeroizing::new(String::with_capacity(RECOVERY_KEY_CHARS + 13));
-        for (i, block) in bytes.chunks_exact(5).enumerate() {
+        let (blocks, rest) = bytes.as_chunks::<5>();
+        debug_assert!(rest.is_empty());
+        for (i, block) in blocks.iter().enumerate() {
             let mut bits = Zeroizing::new(0u64);
             for &b in block {
                 *bits = (*bits << 8) | u64::from(b);
@@ -94,7 +96,9 @@ impl RecoveryKey {
         }
 
         let mut bytes = Zeroizing::new([0u8; ENCODED_BYTES]);
-        for (i, chunk) in values.chunks_exact(8).enumerate() {
+        let (chunks, rest) = values.as_chunks::<8>();
+        debug_assert!(rest.is_empty());
+        for (i, chunk) in chunks.iter().enumerate() {
             let mut bits = Zeroizing::new(0u64);
             for &v in chunk {
                 *bits = (*bits << 5) | u64::from(v);

@@ -89,3 +89,17 @@ mod harden_tests {
         );
     }
 }
+
+/// The app awaits these futures inside Tauri commands and spawned tasks,
+/// which require `Send`. This fails to compile if one stops being `Send`
+/// (e.g. by holding a WinRT object across an `.await`), so the Windows
+/// cross-check from Linux catches it, not just a native Windows build.
+#[allow(dead_code)]
+fn futures_are_send() {
+    fn send<T: Send>(_: T) {}
+    send(watch(|_| {}));
+    send(keystore::available());
+    send(keystore::create(""));
+    send(keystore::get(""));
+    send(keystore::delete(""));
+}

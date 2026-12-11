@@ -404,10 +404,10 @@ fn sorted(mut summaries: Vec<EntrySummary>) -> Vec<EntrySummary> {
 }
 
 fn validate_content(content: &EntryContent) -> Result<(), ModelError> {
-    if let EntryKind::Card(card) = &content.kind {
-        if card.exp_month.is_some_and(|m| !(1..=12).contains(&m)) {
-            return Err(ModelError::InvalidField("expiry month must be 1–12"));
-        }
+    if let EntryKind::Card(card) = &content.kind
+        && card.exp_month.is_some_and(|m| !(1..=12).contains(&m))
+    {
+        return Err(ModelError::InvalidField("expiry month must be 1–12"));
     }
     Ok(())
 }

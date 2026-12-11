@@ -174,10 +174,10 @@ pub fn passphrase(options: &PassphraseOptions) -> Result<Generated, GeneratorErr
             out.push_str(&options.separator);
         }
         let mut chars = word.chars();
-        if options.capitalize {
-            if let Some(first) = chars.next() {
-                out.push(first.to_ascii_uppercase());
-            }
+        if options.capitalize
+            && let Some(first) = chars.next()
+        {
+            out.push(first.to_ascii_uppercase());
         }
         out.push_str(chars.as_str());
         if let Some((_, digit)) = number.filter(|(at, _)| *at == i) {

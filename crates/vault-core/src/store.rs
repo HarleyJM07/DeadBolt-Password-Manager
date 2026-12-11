@@ -76,10 +76,10 @@ pub fn write(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    if let Some(expected) = expected {
-        if current.as_deref().map(Fingerprint::of).as_ref() != Some(expected) {
-            return Err(StoreError::ChangedOnDisk);
-        }
+    if let Some(expected) = expected
+        && current.as_deref().map(Fingerprint::of).as_ref() != Some(expected)
+    {
+        return Err(StoreError::ChangedOnDisk);
     }
     if let (Some(current), true) = (&current, backups > 0) {
         write_backup(path, current, backups)?;

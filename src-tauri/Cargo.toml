@@ -5,8 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-# Tauri 2 needs a newer compiler than vault-core.
-rust-version = "1.94"
+rust-version.workspace = true
 
 [lib]
 name = "app_lib"

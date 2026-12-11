@@ -91,8 +91,13 @@ pub(super) async fn delete(vault_id: &str) -> Result<(), KeystoreError> {
 }
 
 async fn sign(credential: &KeyCredential, vault_id: &str) -> Result<KeystoreSecret, KeystoreError> {
-    let data = CryptographicBuffer::CreateFromByteArray(&challenge(vault_id))?;
-    let result = credential.RequestSignAsync(&data)?.await?;
+    // `IBuffer` isn't `Send`: drop it before awaiting, so the future can
+    // cross threads (Tauri requires that). The request has started by then.
+    let request = {
+        let data = CryptographicBuffer::CreateFromByteArray(&challenge(vault_id))?;
+        credential.RequestSignAsync(&data)?
+    };
+    let result = request.await?;
     check(result.Status()?)?;
     let mut bytes = windows::core::Array::<u8>::new();
     CryptographicBuffer::CopyToByteArray(&result.Result()?, &mut bytes)?;

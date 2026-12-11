@@ -163,7 +163,7 @@ pub fn parse(bytes: &[u8]) -> Result<SealedVault, FormatError> {
         return Err(FormatError::Truncated);
     }
     let (nonce, ciphertext) = rest.split_at(NONCE_LEN);
-    if (ciphertext.len() - TAG_LEN) % PADDING_BLOCK != 0 {
+    if !(ciphertext.len() - TAG_LEN).is_multiple_of(PADDING_BLOCK) {
         return Err(FormatError::CorruptPayload);
     }
 
