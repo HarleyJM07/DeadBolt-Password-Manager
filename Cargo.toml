@@ -23,3 +23,9 @@ print_stderr = "warn"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Argon2 is unusably slow without optimizations; keep dev/test builds fast.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

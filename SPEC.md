@@ -77,7 +77,9 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
                                                          VK encrypts the vault payload
 ```
 - The VK is generated once, when the vault is created. Changing the master password re-wraps the VK and leaves the payload untouched.
-- Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce.
+- Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce, using a per-kind AAD label (`pwm/v1/wrap/password`, `…/recovery`, `…/quick-unlock`) so a wrap made for one kind can't be used as another.
+- The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
+- KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
 - **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header and can be changed in Settings, with a floor of m = 64 MiB and t = 2. On vault creation, a calibration step should target about 1 s of unlock time on the user's machine.
 - **Recovery key:** offered during onboarding and can be created or rotated later. It is 256 bits of randomness shown as grouped Base32 (e.g. `XXXX-XXXX-…`) with a checksum, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2.
 
