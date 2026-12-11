@@ -161,6 +161,24 @@ export interface Settings {
 
 export type KeystoreKind = "windowsHello" | "secretService";
 
+export type SkipReason = "secureNote" | "sshKey" | "deleted" | "unknownType";
+
+/** Preview of an import; mirrors vault_core::import::ImportSummary. */
+export interface ImportSummary {
+  source: string;
+  logins: number;
+  cards: number;
+  identities: number;
+  newFolders: number;
+  skipped: { name: string; reason: SkipReason }[];
+  notes: {
+    totpAsCustomField: number;
+    passkeysDropped: number;
+    passwordHistoryDropped: number;
+    linkedFieldsDropped: number;
+  };
+}
+
 export interface QuickUnlockStatus {
   /** What this machine offers, if anything. */
   available: KeystoreKind | null;

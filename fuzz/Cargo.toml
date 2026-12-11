@@ -20,3 +20,10 @@ path = "fuzz_targets/parse_vault.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "import_bitwarden"
+path = "fuzz_targets/import_bitwarden.rs"
+test = false
+doc = false
+bench = false

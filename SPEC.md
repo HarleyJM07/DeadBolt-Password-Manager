@@ -165,7 +165,14 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Import
 - **Bitwarden** unencrypted JSON export and CSV export. Map logins, cards and identities, turn folders into folders, and turn custom fields into custom fields. Skip unsupported item types (e.g. secure notes, SSH keys) and list them in a summary.
-- Import shows a preview of the counts and any skipped items before it commits anything.
+  - Nested Bitwarden folders (`Work/Servers`) become nested folders; folders with the same name and parent as existing ones are reused.
+  - TOTP seeds become a hidden custom field named "TOTP" (no TOTP support yet). Identity fields without a counterpart (company, username, third address line) become custom fields; SSN maps to national ID.
+  - Items in Bitwarden's trash are skipped. Passkeys, password history and "linked" custom fields can't be carried over; the preview says how many.
+  - CSV loses the custom-field type, so CSV custom fields are imported as hidden.
+  - Encrypted and password-protected exports are refused with instructions to export unencrypted.
+  - Importing the same file twice creates duplicates; there is no de-duplication in v1.
+- Rust reads and parses the file (64 MiB limit). Parse errors give a line and column only, never the input text. Buffers holding the plaintext are zeroized; the CSV reader allocates each field once at its final size.
+- Import shows a preview of the counts and any skipped items before it commits anything. The parsed import stays in Rust until confirmed, is dropped on lock, and is applied all-or-nothing.
 - The UI warns the user to securely delete the plaintext export file afterwards.
 
 ### Export

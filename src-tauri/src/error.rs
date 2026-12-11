@@ -27,6 +27,8 @@ pub enum ApiError {
     Keystore(#[from] KeystoreError),
     #[error("{0}")]
     QuickUnlockNotReady(String),
+    #[error(transparent)]
+    Import(#[from] vault_core::import::ImportError),
     #[error("{0}")]
     Internal(String),
 }
@@ -47,7 +49,11 @@ impl ApiError {
             Self::Keystore(KeystoreError::Unavailable(_)) => "unavailable",
             Self::Vault(vault_core::Error::Store(StoreError::ChangedOnDisk)) => "changedOnDisk",
             Self::Vault(vault_core::Error::Store(StoreError::AlreadyExists)) => "alreadyExists",
-            Self::Model(_) | Self::Generator(_) | Self::NoSuchField | Self::Invalid(_) => "invalid",
+            Self::Model(_)
+            | Self::Generator(_)
+            | Self::NoSuchField
+            | Self::Invalid(_)
+            | Self::Import(_) => "invalid",
             Self::Vault(_) | Self::Keystore(KeystoreError::Failed(_)) | Self::Internal(_) => {
                 "other"
             }

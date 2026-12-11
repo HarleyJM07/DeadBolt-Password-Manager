@@ -102,6 +102,9 @@ pub fn run() {
             commands::remove_recovery_key,
             commands::unlock_with_recovery_key,
             commands::change_master_password,
+            commands::import_preview,
+            commands::import_commit,
+            commands::import_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

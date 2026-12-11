@@ -283,7 +283,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             onError={report}
           />
         )}
-        {pane.mode === "settings" && <Settings onError={report} />}
+        {pane.mode === "settings" && <Settings onError={report} onImported={changed} />}
         {pane.mode === "none" && <div className="center-screen muted">Select an item</div>}
       </section>
     </div>

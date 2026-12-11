@@ -12,6 +12,7 @@ import type {
   Generated,
   PassphraseOptions,
   PasswordOptions,
+  ImportSummary,
   QuickUnlockStatus,
   Settings,
   Status,
@@ -78,4 +79,9 @@ export const api = {
     invoke<void>("unlock_with_recovery_key", { recoveryKey }),
   changeMasterPassword: (current: string | null, newPassword: string) =>
     invoke<void>("change_master_password", { current, newPassword }),
+
+  /** Rust reads and parses the file; returns only the preview. */
+  importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),
+  importCommit: () => invoke<number>("import_commit"),
+  importCancel: () => invoke<void>("import_cancel"),
 };

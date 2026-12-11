@@ -7,3 +7,4 @@ node_modules/
 dist/
 .env
 !crates/vault-core/tests/vectors/*.vault
+fuzz/Cargo.lock

@@ -11,7 +11,7 @@ cargo fmt --all --check                 # formatting (CI enforces)
 cargo clippy --workspace --all-targets  # lints; CI runs with -D warnings
 cargo test --workspace                  # all tests
 cargo test -p vault-core <test_name>    # single test in one crate
-cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz)
+cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden
 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist

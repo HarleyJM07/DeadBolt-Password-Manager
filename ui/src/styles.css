@@ -481,3 +481,25 @@ textarea#recovery-key {
     display: block;
   }
 }
+
+.import-preview ul {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.25rem;
+}
+.import-preview details {
+  margin-bottom: 0.5rem;
+}
+.import-preview .skipped {
+  max-height: 10rem;
+  overflow: auto;
+}
+.notice {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  border-radius: 6px;
+}
+.notice p {
+  margin: 0.25rem 0;
+}

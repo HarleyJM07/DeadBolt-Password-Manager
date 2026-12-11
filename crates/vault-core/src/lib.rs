@@ -8,6 +8,7 @@
 
 pub mod crypto;
 pub mod format;
+pub mod import;
 pub mod model;
 pub mod secret;
 pub mod session;

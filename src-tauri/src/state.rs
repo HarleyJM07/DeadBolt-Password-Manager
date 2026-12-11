@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use vault_core::import::{ImportPlan, ImportSummary};
 use vault_core::store::DEFAULT_BACKUP_COUNT;
 use vault_core::{UnlockedVault, unix_now};
 
@@ -94,6 +95,9 @@ struct Inner {
     /// Unlocked with the recovery key: the UI must make the user set a new
     /// master password before anything else (SPEC.md §5).
     must_change_password: bool,
+    /// A parsed import waiting for the user to confirm the preview. Holds
+    /// secrets, so it is dropped on lock.
+    pending_import: Option<ImportPlan>,
 }
 
 /// How a session was unlocked.
@@ -128,6 +132,7 @@ impl AppState {
                 quick_unlock: Records::load(quick_unlock_path),
                 password_unlocked: None,
                 must_change_password: false,
+                pending_import: None,
             }),
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
@@ -186,7 +191,11 @@ impl AppState {
     /// Drop the decrypted vault and clear our clipboard contents. Returns
     /// whether a vault was unlocked.
     pub fn lock(&self) -> bool {
-        let was_unlocked = self.lock_inner().session.take().is_some();
+        let was_unlocked = {
+            let mut inner = self.lock_inner();
+            inner.pending_import = None;
+            inner.session.take().is_some()
+        };
         self.clipboard.clear_if_ours(None);
         was_unlocked
     }
@@ -248,6 +257,33 @@ impl AppState {
             Some(s) => Some(quick_unlock::vault_id(s.header())),
             None => inner.password_unlocked.clone(),
         }
+    }
+
+    /// Keep a parsed import for [`Self::commit_import`] and return its
+    /// preview. Replaces any earlier pending import.
+    pub fn stage_import(&self, plan: ImportPlan) -> ApiResult<ImportSummary> {
+        self.touch();
+        let mut inner = self.lock_inner();
+        let summary = match &inner.session {
+            Some(session) => plan.summary(session.vault()),
+            None => return Err(ApiError::Locked),
+        };
+        inner.pending_import = Some(plan);
+        Ok(summary)
+    }
+
+    /// Apply the staged import and save. Returns the number of entries added.
+    pub fn commit_import(&self) -> ApiResult<usize> {
+        let plan = self
+            .lock_inner()
+            .pending_import
+            .take()
+            .ok_or_else(|| ApiError::Invalid("There is no import to confirm.".into()))?;
+        self.mutate(|vault| Ok(plan.apply(vault, unix_now())?))
+    }
+
+    pub fn cancel_import(&self) {
+        self.lock_inner().pending_import = None;
     }
 
     pub fn must_change_password(&self) -> bool {
@@ -505,5 +541,41 @@ mod tests {
         state.password_changed(&id);
         assert!(!state.must_change_password());
         assert!(!state.quick_unlock_enabled(&id), "quick unlock dropped");
+    }
+
+    #[test]
+    fn import_is_staged_dropped_on_lock_and_committed_with_a_save() {
+        use vault_core::crypto::KdfParams;
+        use vault_core::import::parse_bitwarden;
+
+        const EXPORT: &str = r#"{"encrypted": false, "folders": [], "items": [
+            {"type": 1, "name": "Imported", "login": {"username": "u", "password": "p"}}]}"#;
+        let plan = || parse_bitwarden(EXPORT.as_bytes()).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let state = AppState::load(None, None);
+        assert!(matches!(
+            state.stage_import(plan()),
+            Err(ApiError::NoVault | ApiError::Locked)
+        ));
+
+        let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        assert_eq!(state.stage_import(plan()).unwrap().logins, 1);
+        state.lock();
+        let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        assert!(
+            state.commit_import().is_err(),
+            "locking dropped the staged import"
+        );
+
+        state.stage_import(plan()).unwrap();
+        assert_eq!(state.commit_import().unwrap(), 1);
+        assert!(state.commit_import().is_err(), "only once");
+        let saved = UnlockedVault::open(&vault, "pw", 0).unwrap();
+        assert_eq!(saved.vault().summaries()[0].title, "Imported");
     }
 }

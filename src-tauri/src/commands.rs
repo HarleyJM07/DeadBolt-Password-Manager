@@ -9,9 +9,11 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 use vault_core::crypto::{KdfParams, RecoveryKey};
+use vault_core::import::{self, ImportSummary};
 use vault_core::model::EntrySummary;
 use vault_core::secret::SecretString;
 use vault_core::{UnlockedVault, generator, unix_now};
+use zeroize::Zeroizing;
 
 use crate::dto::{
     EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus, Settings, Status,
@@ -480,4 +482,51 @@ pub async fn change_master_password(
     state.password_changed(&vault_id);
     let _ = platform::keystore::delete(&vault_id).await;
     Ok(())
+}
+
+// ---- import (SPEC.md §8) ----------------------------------------------------------
+
+/// Read and parse an export file, keep the result in Rust, and return a
+/// preview (counts and skipped item names; no secrets).
+#[tauri::command]
+pub async fn import_preview(app: AppHandle, path: PathBuf) -> ApiResult<ImportSummary> {
+    let state = app.state::<AppState>();
+    if !state.is_unlocked() {
+        return Err(ApiError::Locked);
+    }
+    let plan = blocking(move || {
+        let bytes = read_export(&path)?;
+        Ok(import::parse_bitwarden(&bytes)?)
+    })
+    .await?;
+    state.stage_import(plan)
+}
+
+/// Read a whole file into one allocation sized up front, so no partial
+/// copies of the plaintext are left behind by reallocation; wiped on drop.
+fn read_export(path: &std::path::Path) -> ApiResult<Zeroizing<Vec<u8>>> {
+    use std::io::Read;
+    let read_err = |e: std::io::Error| ApiError::Invalid(format!("Couldn't read the file: {e}"));
+    let mut file = std::fs::File::open(path).map_err(read_err)?;
+    let len = file.metadata().map_err(read_err)?.len();
+    if len > import::MAX_IMPORT_BYTES as u64 {
+        return Err(import::ImportError::TooLarge.into());
+    }
+    // One spare byte so read_to_end can detect EOF without growing.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(len as usize + 1));
+    file.read_to_end(&mut bytes).map_err(read_err)?;
+    if bytes.len() > import::MAX_IMPORT_BYTES {
+        return Err(import::ImportError::TooLarge.into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub fn import_commit(state: State<'_, AppState>) -> ApiResult<usize> {
+    state.commit_import()
+}
+
+#[tauri::command]
+pub fn import_cancel(state: State<'_, AppState>) {
+    state.cancel_import();
 }

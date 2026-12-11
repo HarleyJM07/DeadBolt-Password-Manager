@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, isApiError } from "../api";
 import { KEYSTORE_NAME, type QuickUnlockStatus, type Settings as SettingsData } from "../types";
 import { ChangePassword, RecoveryKeyView } from "./Recovery";
+import ImportFromBitwarden from "./Import";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
@@ -196,7 +197,13 @@ function QuickUnlock({
   );
 }
 
-export default function Settings({ onError }: { onError: (e: unknown) => void }) {
+export default function Settings({
+  onError,
+  onImported,
+}: {
+  onError: (e: unknown) => void;
+  onImported: () => void;
+}) {
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [saved, setSaved] = useState(false);
   // Bumped after a password change, which turns quick unlock off.
@@ -270,6 +277,10 @@ export default function Settings({ onError }: { onError: (e: unknown) => void })
         onDays={(quickUnlockDays) => update({ quickUnlockDays })}
         onError={onError}
       />
+      <div className="form-row">
+        <label>Import</label>
+        <ImportFromBitwarden onImported={onImported} />
+      </div>
     </div>
   );
 }

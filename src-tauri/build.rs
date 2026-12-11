@@ -38,6 +38,9 @@ const COMMANDS: &[&str] = &[
     "remove_recovery_key",
     "unlock_with_recovery_key",
     "change_master_password",
+    "import_preview",
+    "import_commit",
+    "import_cancel",
 ];
 
 fn main() {
