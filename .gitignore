@@ -8,3 +8,8 @@ dist/
 .env
 !crates/vault-core/tests/vectors/*.vault
 fuzz/Cargo.lock
+
+# Locally installed agent skills (npx skills add); not part of the project
+.agents/
+.claude/skills/
+skills-lock.json
