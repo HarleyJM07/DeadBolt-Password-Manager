@@ -6,8 +6,6 @@
 //! - [`seal`] encrypts a plaintext payload under the vault key and produces
 //!   the complete file bytes.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -82,7 +80,7 @@ impl VaultHeader {
             salt,
             password_wrap: crypto::wrap_key(&kek, &vault_key, WrapKind::Password)?,
             recovery_wrap: None,
-            created_at: unix_now(),
+            created_at: crate::unix_now(),
             writer: WRITER.to_owned(),
         };
         Ok((header, vault_key))
@@ -348,12 +346,6 @@ fn decode_header(bytes: &[u8]) -> Result<VaultHeader, FormatError> {
         created_at: wire.created_at,
         writer: wire.writer,
     })
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]

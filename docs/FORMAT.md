@@ -53,7 +53,19 @@ The header is read **before** authentication, which is unavoidable because it ho
 len (u64 LE) ‖ data (len bytes) ‖ zero bytes
 ```
 
-The total is padded up to a multiple of 4 096 bytes, with a minimum of one block, so the ciphertext length only reveals the size in 4 KiB steps. Readers reject non-zero padding. `data` is the CBOR-encoded vault model, defined in step 4.
+The total is padded up to a multiple of 4 096 bytes, with a minimum of one block, so the ciphertext length only reveals the size in 4 KiB steps. Readers reject non-zero padding.
+
+`data` is the CBOR-encoded `model::Vault` (serde, `crates/vault-core/src/model/`):
+
+```
+{ "version": 1, "folders": [Folder], "entries": [Entry] }
+Folder = { "id": bstr(16) UUID, "name": tstr, "parent_id": UUID | null }
+Entry  = { "id", "created_at", "updated_at", "deleted_at": uint | null, "folder_id": UUID | null,
+           "tags": [tstr], "content": { "title", "favorite", "notes", "custom_fields", "kind" } }
+kind   = { "login": {...} } | { "card": {...} } | { "identity": {...} }   (externally tagged)
+```
+
+The payload `version` is separate from the file `version`. Readers reject unknown payload versions and unknown fields, so an older app never drops data written by a newer one. On load, the payload is also checked for duplicate IDs, dangling folder references and folder cycles.
 
 ## Versioning
 

@@ -127,9 +127,10 @@ Common fields on every entry: `id` (UUIDv4), `type`, `title`, `folder_id?`, `tag
 | Identity | title, first/middle/last name, email, phone, address (lines, city, region, postal code, country), date_of_birth★, document numbers★ (passport, license, national ID) |
 
 Organization:
-- **Folders** are hierarchical, and each entry is in at most one folder.
-- **Tags** are free-form strings, and an entry can have any number.
-- **Search** covers title, username, URL host, tags and folder name, and runs in Rust. It never matches against secret fields.
+- **Folders** are hierarchical, and each entry is in at most one folder. Deleting a folder moves its entries and subfolders up to its parent; nothing is deleted.
+- **Tags** are free-form strings, and an entry can have any number. They are trimmed and de-duplicated case-insensitively.
+- **Search** covers title, subtitle (login username, identity name, card brand and last 4), URL hosts, tags and folder name, and runs in Rust. Every search term must match. It never matches against secret fields.
+- Card numbers show their last 4 digits only when the number has at least 12 digits, so a short number is never shown in full.
 
 Deleted entries go to **Trash** and are purged after 30 days or when the user empties it.
 
