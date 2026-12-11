@@ -1,0 +1,9 @@
+# Same bytes on every OS. Without this, Git on Windows checks text files
+# out with CRLF line endings.
+* text=auto eol=lf
+
+# Kept byte-for-byte: a test checks its SHA-256 against the official EFF file.
+crates/vault-core/src/generator/eff_large_wordlist.txt -text
+
+# Test vectors are binary vault files (git detects this, but be explicit).
+*.vault binary
