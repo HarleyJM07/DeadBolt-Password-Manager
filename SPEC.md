@@ -1,0 +1,196 @@
+# Password Manager — Specification (v1)
+
+Status: draft · Last updated: 2026-12-11
+
+## 1. Summary
+
+An open-source, offline-first desktop password manager for **Windows and Linux**, built in **Rust with Tauri** and a **React + TypeScript** UI. It stores logins, payment cards and identities in a single encrypted local vault file. The app is meant for public release under **GPL-3.0**.
+
+### Goals
+- Strong, modern, auditable cryptography, with a small and documented file format.
+- Decrypted secrets stay in Rust memory and reach the webview only when a user explicitly reveals them.
+- Never lose or corrupt the vault: atomic writes plus rolling backups.
+- Polished enough for non-technical users to install and use.
+
+### Non-goals for v1
+- Cloud sync, a sync server, or multi-device support. The vault is a local file; users may sync it themselves at their own risk.
+- Browser extension or autofill, and global autotype.
+- TOTP and secure-note entry types.
+- Password health reports, password history, and HIBP breach checks.
+- macOS, mobile, and sharing or multi-user vaults.
+- KeePass import.
+
+## 2. Platforms & Distribution
+
+| Item | Decision |
+|---|---|
+| Platforms | Windows 10/11 (x64), Linux (x64) |
+| Packages | Windows: MSI (signed). Linux: AppImage + .deb |
+| Releases | GitHub Releases, built by CI |
+| Updates | Tauri updater plugin with signed update manifests. The app checks on startup, at most once per 24 h, and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key. |
+| Network | The updater check is the **only** network call the app ever makes. |
+| License | GPL-3.0-or-later |
+
+## 3. Architecture
+
+```
+┌──────────────────────────── Tauri app ────────────────────────────┐
+│  Webview (React + TS)                Rust core                    │
+│  ─────────────────────               ─────────────────────────    │
+│  Views, forms, search      ──IPC──▶  commands (thin layer)         │
+│  Holds metadata only                 vault service (state, lock)   │
+│                                      crypto  (KDF, AEAD, keys)     │
+│                                      format  (read/write file)     │
+│                                      platform (clipboard,          │
+│                                        keychain/Hello, lock events)│
+│                                      import / export               │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### Proposed crate/workspace layout
+- `crates/vault-core`: crypto, the file format, the vault model and import/export. It has **no Tauri dependency**, so it can be unit-tested and fuzzed on its own.
+- `crates/platform`: OS integrations (keystore/biometrics, lock and sleep events, clipboard).
+- `src-tauri`: the Tauri app, IPC commands, the app state machine and the updater.
+- `ui/`: the React + TypeScript frontend (Vite).
+
+### Trust boundary: minimal-trust webview
+- The decrypted vault lives only in Rust, in types that use `zeroize` / `secrecy`.
+- IPC list and search commands return **metadata only**: id, title, username, primary URL host, folder, tags, entry type and timestamps. They never return passwords, card numbers, CVVs or identity document numbers.
+- Secret fields reach the UI only through an explicit `reveal_field(entry_id, field)` call, which the user triggers. The UI must drop the revealed value when it hides the field, navigates away, or the vault locks.
+- **Copy happens in Rust.** `copy_field(entry_id, field)` writes to the clipboard from the backend, so the secret never passes through JS.
+- Editing sends new secret values to Rust once, on save.
+- Tauri configuration: a strict CSP, no remote content, a minimal capability allowlist, no shell or fs plugins exposed to the webview, and devtools disabled in release builds.
+
+## 4. Cryptography
+
+### Primitives
+- KDF: **Argon2id** (`argon2` crate).
+- AEAD: **XChaCha20-Poly1305** (`chacha20poly1305` crate), with 192-bit random nonces.
+- RNG: the OS CSPRNG (`getrandom` / `OsRng`).
+- Secret memory: `zeroize` and `secrecy`. Where supported, key material is `mlock`ed (best effort).
+
+### Key hierarchy
+```
+Master password ──Argon2id(salt, params)──▶ KEK_pw ─┐
+Recovery key (optional) ──HKDF-SHA256──▶ KEK_rk ────┼──wraps──▶ Vault Key (VK, 256-bit random)
+Quick-unlock secret (optional, OS keystore) ────────┘                    │
+                                                         VK encrypts the vault payload
+```
+- The VK is generated once, when the vault is created. Changing the master password re-wraps the VK and leaves the payload untouched.
+- Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce.
+- **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header and can be changed in Settings, with a floor of m = 64 MiB and t = 2. On vault creation, a calibration step should target about 1 s of unlock time on the user's machine.
+- **Recovery key:** offered during onboarding and can be created or rotated later. It is 256 bits of randomness shown as grouped Base32 (e.g. `XXXX-XXXX-…`) with a checksum, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2.
+
+### Vault file format (`.vault`, version 1)
+```
+magic        8 bytes   "PWMVAULT"  (final name TBD)
+version      u16
+header_len   u32
+header       CBOR: {
+               kdf: { alg: "argon2id", m, t, p, salt[16] },
+               wraps: [ { kind: "password"|"recovery", nonce[24], ct[48] } ],
+               payload_nonce[24],
+               created_at, app_version
+             }
+payload      XChaCha20-Poly1305(VK, payload_nonce, CBOR(vault), AAD = magic‖version‖header)
+```
+- The whole header is authenticated as AAD, so any tampering with the KDF parameters or wraps is detected.
+- A fresh payload nonce is used on every save.
+- The plaintext is padded to a multiple of 4 KiB before encryption, to hide the exact size.
+- Unknown `version` values are rejected with a clear error. Format migrations must be explicit and tested.
+- The format must be documented in `docs/FORMAT.md` and covered by fuzz targets (`cargo fuzz`) for the parser.
+
+## 5. Unlock & Locking
+
+### Unlock methods
+1. **Master password.** Always available and always required on first unlock after the app starts.
+2. **OS biometrics/keychain quick unlock.** Opt-in per device.
+   - Windows: Windows Hello (`KeyCredentialManager`). A Hello-protected key signs a fixed challenge; the signature is fed through HKDF to make the quick-unlock KEK that wraps the VK. That wrap is stored locally (in the app data dir) and **not** in the vault file.
+   - Linux: there is no standard biometric API, so this uses the Secret Service (GNOME Keyring / KWallet) through the `keyring` crate to store the quick-unlock secret. The UI must say plainly that this is protected by the OS login session, not by biometrics.
+   - Quick unlock is invalidated when the master password changes, after **14 days** without a master-password unlock (configurable), and if the user disables it.
+3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password.
+
+### Wrong-password handling
+- No lockout, because the file is local and an attacker would copy it anyway. The UI applies an increasing delay between attempts to slow down casual guessing.
+
+### Auto-lock
+- After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off.
+- When the OS locks the screen, suspends or hibernates. Windows: `WTSRegisterSessionNotification` / power broadcast. Linux: logind `PrepareForSleep` and session `Lock` signals over D-Bus.
+- Locking zeroizes the decrypted vault and the VK, clears the clipboard if the app put a secret there, and tells the UI to drop all cached data.
+
+## 6. Data Model
+
+Common fields on every entry: `id` (UUIDv4), `type`, `title`, `folder_id?`, `tags[]`, `favorite`, `notes` (secret), `custom_fields[]` (name, value, `is_secret`), `created_at`, `updated_at`.
+
+| Type | Fields (★ = secret: never in list metadata, revealed or copied only on demand) |
+|---|---|
+| Login | username, password★, urls[] |
+| Card | cardholder_name, brand, number★ (list shows last 4 only), exp_month, exp_year, cvv★, pin★ |
+| Identity | title, first/middle/last name, email, phone, address (lines, city, region, postal code, country), date_of_birth★, document numbers★ (passport, license, national ID) |
+
+Organization:
+- **Folders** are hierarchical, and each entry is in at most one folder.
+- **Tags** are free-form strings, and an entry can have any number.
+- **Search** covers title, username, URL host, tags and folder name, and runs in Rust. It never matches against secret fields.
+
+Deleted entries go to **Trash** and are purged after 30 days or when the user empties it.
+
+## 7. Features
+
+### Password generator
+- Random mode: length 8–128 (default 20), with toggles for upper, lower, digits and symbols, an "exclude ambiguous characters" option, and a minimum of one character from each enabled class.
+- Passphrase mode: the EFF large wordlist, 3–12 words (default 5), a chosen separator, and optional capitalization and an added number.
+- Shows an estimated entropy in bits.
+- Generation happens in Rust using the CSPRNG.
+
+### Clipboard
+- Copying happens in Rust (`arboard`). The clipboard is auto-cleared after **30 s** by default (configurable 10–300 s or off), but only if it still holds the value the app copied.
+- On Windows, set the clipboard formats that exclude the entry from clipboard history and cloud sync (`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0`).
+- On Linux, best effort for X11 and Wayland. Document the clipboard-manager caveats.
+
+### Import
+- **Bitwarden** unencrypted JSON export and CSV export. Map logins, cards and identities, turn folders into folders, and turn custom fields into custom fields. Skip unsupported item types (e.g. secure notes, SSH keys) and list them in a summary.
+- Import shows a preview of the counts and any skipped items before it commits anything.
+- The UI warns the user to securely delete the plaintext export file afterwards.
+
+### Export
+- **Encrypted backup export:** writes a copy of the vault in the same `.vault` format, protected by a new password the user chooses (a fresh VK and salt), which can be opened with "Open vault".
+- v1 has no plaintext export.
+
+### Vault file safety
+- **Atomic writes:** write to `vault.tmp`, fsync, rename over the original, then fsync the directory (Linux).
+- **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file.
+- Single-instance lock on the vault file, so two app instances cannot write it at the same time.
+- If the file on disk changed since it was loaded (e.g. through user-managed sync), warn the user and refuse to overwrite it silently.
+
+## 8. UX Flows
+
+1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (minimum score 3, or the user explicitly accepts a weak password). Next, offer a recovery key with a printable sheet, then offer quick unlock.
+2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons.
+3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, KDF parameters, backup count, update checks, and theme (light, dark or system).
+4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
+
+## 9. Security Requirements (checklist)
+- [ ] No secret ever appears in logs, panics, error messages, or IPC metadata responses.
+- [ ] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
+- [ ] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds.
+- [ ] Release builds have devtools off, a strict CSP, and only the minimal Tauri capabilities.
+- [ ] The update manifest signature is verified before install.
+- [ ] Dependencies are audited in CI with `cargo audit` / `cargo deny` and `npm audit`.
+- [ ] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
+
+## 10. Testing & Quality
+- Unit tests for crypto round-trips, wrong keys, tampered header or payload, and nonce uniqueness.
+- Known-answer test vectors for the file format, checked into `tests/vectors/`.
+- Fuzz targets for the vault parser and the Bitwarden importers.
+- Property tests for the generator (length, character classes, distribution sanity).
+- Integration tests for the full flow: create, add, lock, unlock, back up and restore.
+- Frontend: component tests (Vitest + Testing Library) and a few end-to-end smoke tests (WebdriverIO with tauri-driver) on Windows and Linux CI.
+- CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend lint and tests, and builds the packages on both OSes.
+
+## 11. Open Questions
+- Product name, which is needed for the magic bytes, file extension, and app ID.
+- Whether to pay for an EV code-signing certificate on Windows; without one, SmartScreen will warn users.
+- Flathub and winget packaging after v1.
+- Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
+- Localization: English only for v1?

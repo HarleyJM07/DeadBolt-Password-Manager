@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+*.vault
+*.vault.tmp
+*.vault.bak.*
+node_modules/
+dist/
+.env
