@@ -530,3 +530,75 @@ pub fn import_commit(state: State<'_, AppState>) -> ApiResult<usize> {
 pub fn import_cancel(state: State<'_, AppState>) {
     state.cancel_import();
 }
+
+// ---- encrypted backup export (SPEC.md §8) ------------------------------------------
+
+/// Write an encrypted copy of the vault, protected by `password` only.
+/// `path` comes from the save dialog, which has already confirmed
+/// replacing an existing file.
+#[tauri::command]
+pub async fn export_backup(app: AppHandle, path: PathBuf, password: SecretString) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    if password.expose().chars().count() < MIN_PASSWORD_CHARS {
+        return Err(ApiError::Invalid(format!(
+            "The backup password must be at least {MIN_PASSWORD_CHARS} characters."
+        )));
+    }
+    // A snapshot, so the state lock isn't held during the KDF runs.
+    let (vault, open_path) =
+        state.with_session(|s| Ok((s.vault().clone(), s.path().to_path_buf())))?;
+    if same_file(&path, &open_path) {
+        return Err(ApiError::Invalid(
+            "Choose a different file: that's the vault you have open.".into(),
+        ));
+    }
+    blocking(move || {
+        Ok(vault_core::session::export_copy(
+            &vault,
+            &path,
+            password.expose(),
+            KdfParams::default(),
+            true,
+        )?)
+    })
+    .await
+}
+
+/// Whether two paths name the same file. `candidate` may not exist yet, so
+/// compare canonical parent directories plus file names.
+fn same_file(candidate: &std::path::Path, existing: &std::path::Path) -> bool {
+    let canonical = |p: &std::path::Path| {
+        p.canonicalize().ok().or_else(|| {
+            let parent = p.parent()?.canonicalize().ok()?;
+            Some(parent.join(p.file_name()?))
+        })
+    };
+    match (canonical(candidate), canonical(existing)) {
+        (Some(a), Some(b)) => a == b,
+        _ => candidate == existing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_file;
+
+    #[test]
+    fn same_file_sees_through_dot_dot_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("my.vault");
+        std::fs::write(&vault, b"x").unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+
+        assert!(same_file(&vault, &vault));
+        assert!(same_file(&dir.path().join("sub/../my.vault"), &vault));
+        assert!(
+            !same_file(&dir.path().join("backup.vault"), &vault),
+            "new file elsewhere"
+        );
+        assert!(
+            !same_file(&dir.path().join("sub/my.vault"), &vault),
+            "same name, other dir"
+        );
+    }
+}

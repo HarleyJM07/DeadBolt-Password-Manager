@@ -45,6 +45,7 @@
     "allow-import-preview",
     "allow-import-commit",
     "allow-import-cancel",
+    "allow-export-backup",
     "dialog:allow-open",
     "dialog:allow-save",
     "core:event:allow-listen",

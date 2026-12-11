@@ -1,0 +1,103 @@
+import { useState, type FormEvent } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { api, errorMessage } from "../api";
+
+const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * Encrypted backup export (SPEC.md §8): a separate .vault file protected by
+ * its own password, which "Open an existing vault" can open.
+ */
+export default function ExportBackup() {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
+  const mismatch = confirm.length > 0 && password !== confirm;
+  const canSubmit = password.length >= MIN_PASSWORD_LENGTH && password === confirm && !busy;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setError(null);
+    const today = new Date().toISOString().slice(0, 10);
+    const picked = await save({
+      defaultPath: `passwords-backup-${today}.vault`,
+      filters: [{ name: "Vault", extensions: ["vault"] }],
+    });
+    if (typeof picked !== "string") return;
+    const path = picked.endsWith(".vault") ? picked : `${picked}.vault`;
+    setBusy(true);
+    try {
+      await api.exportBackup(path, password);
+      setPassword("");
+      setConfirm("");
+      setOpen(false);
+      setDone(path);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <div>
+        <button type="button" onClick={() => (setOpen(true), setDone(null))}>
+          Export encrypted backup…
+        </button>
+        <p className="hint muted">A copy of the vault in a separate file, protected by a password you choose.</p>
+        {done && (
+          <div className="notice ok" id="export-done">
+            <p>Backup saved and checked: {done}</p>
+            <p>
+              To restore it, use “Open an existing vault” with the backup's password. Your recovery key doesn't open
+              backups, so keep that password safe.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <form className="change-password" onSubmit={submit}>
+      <label htmlFor="backup-pw">Backup password</label>
+      <input
+        id="backup-pw"
+        type="password"
+        autoComplete="new-password"
+        autoFocus
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      {tooShort && <p className="hint error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
+      <label htmlFor="backup-confirm">Confirm backup password</label>
+      <input
+        id="backup-confirm"
+        type="password"
+        autoComplete="new-password"
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+      />
+      {mismatch && <p className="hint error">The passwords don't match.</p>}
+      <p className="hint muted">
+        Anyone with the file and this password can open the backup. The recovery key doesn't work for it.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className="row end">
+        <button type="button" className="link" onClick={() => (setOpen(false), setPassword(""), setConfirm(""))}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={!canSubmit}>
+          {busy ? "Exporting…" : "Choose location and export…"}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -503,3 +503,6 @@ textarea#recovery-key {
 .notice p {
   margin: 0.25rem 0;
 }
+.notice.ok {
+  border-left-color: var(--accent);
+}

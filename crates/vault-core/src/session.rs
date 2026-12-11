@@ -220,6 +220,38 @@ impl UnlockedVault {
     }
 }
 
+/// Write an encrypted copy of `vault` to `path` (SPEC.md §8, "Export"): a
+/// normal vault file with its own vault key, salt and vault ID, protected
+/// by `password` only (no recovery key), so "Open vault" can open it.
+///
+/// `overwrite` allows replacing an existing file (the user confirmed it
+/// in the save dialog). The copy is read back and decrypted before this
+/// returns, so a success means the backup opens with `password`.
+pub fn export_copy(
+    vault: &Vault,
+    path: &Path,
+    password: &str,
+    kdf: KdfParams,
+    overwrite: bool,
+) -> Result<(), Error> {
+    let (header, key) = VaultHeader::create(password, kdf)?;
+    let bytes = format::seal(&header, &key, &vault.to_bytes()?)?;
+    if overwrite {
+        store::write(path, &bytes, None, 0)?;
+    } else {
+        store::write_new(path, &bytes)?;
+    }
+
+    let (written, _) = store::read(path)?;
+    let sealed = format::parse(&written)?;
+    let check_key = sealed.header().unlock_with_password(password)?;
+    let copy = Vault::from_bytes(&sealed.open(&check_key)?)?;
+    if &copy != vault {
+        return Err(FormatError::Crypto(CryptoError::Decrypt).into());
+    }
+    Ok(())
+}
+
 /// Quick-unlock secrets must carry at least this much entropy: HKDF does
 /// no stretching.
 pub const MIN_QUICK_UNLOCK_SECRET_LEN: usize = 16;
@@ -394,6 +426,61 @@ mod tests {
         let key = RecoveryKey::from_bytes(std::array::from_fn(|i| i as u8));
         v.set_recovery_key(&key).unwrap();
         println!("recovery key: {}", key.display().as_str());
+    }
+
+    #[test]
+    fn export_copy_is_an_independent_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let backup = dir.path().join("backup.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        add_login(&mut v, "GitHub");
+        let trashed = v
+            .vault_mut()
+            .add_entry(
+                EntryContent::new("Old", EntryKind::Login(Login::default())),
+                None,
+                vec![],
+                0,
+            )
+            .unwrap();
+        v.vault_mut().trash_entry(trashed, 1).unwrap();
+        v.save().unwrap();
+        let recovery = v.create_recovery_key().unwrap();
+
+        export_copy(v.vault(), &backup, "backup password", kdf(), false).unwrap();
+        let copy = UnlockedVault::open(&backup, "backup password", 0).unwrap();
+        assert_eq!(copy.vault(), v.vault(), "everything, Trash included");
+        assert_ne!(copy.header().vault_id, v.header().vault_id);
+        assert_ne!(copy.header().password_wrap, v.header().password_wrap);
+        assert!(!copy.has_recovery_key());
+        assert!(matches!(
+            UnlockedVault::open(&backup, PW, 0),
+            Err(Error::WrongPassword)
+        ));
+        assert!(matches!(
+            UnlockedVault::open_with_recovery_key(&backup, &recovery, 0),
+            Err(Error::NoRecoveryKey)
+        ));
+        // A copy of the vault key would open the backup; a fresh one doesn't.
+        assert!(
+            format::parse(&std::fs::read(&backup).unwrap())
+                .unwrap()
+                .open(&v.key)
+                .is_err()
+        );
+
+        // Exporting over an existing file needs `overwrite`.
+        assert!(matches!(
+            export_copy(v.vault(), &backup, "again", kdf(), false),
+            Err(Error::Store(StoreError::AlreadyExists))
+        ));
+        export_copy(v.vault(), &backup, "again", kdf(), true).unwrap();
+        assert!(UnlockedVault::open(&backup, "again", 0).is_ok());
+        assert!(
+            store::list_backups(&backup).unwrap().is_empty(),
+            "no rolling backups for exports"
+        );
     }
 
     #[test]

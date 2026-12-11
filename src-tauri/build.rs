@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "import_preview",
     "import_commit",
     "import_cancel",
+    "export_backup",
 ];
 
 fn main() {

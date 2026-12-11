@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { api, errorMessage } from "../api";
+import { api, errorMessage, isApiError } from "../api";
 
 const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
 const MIN_PASSWORD_LENGTH = 8;
@@ -55,7 +55,7 @@ export default function Setup({
       setConfirm("");
       onDone(mode === "create");
     } catch (err) {
-      setError(errorMessage(err));
+      setError(isApiError(err) && err.kind === "wrongPassword" ? "Wrong password." : errorMessage(err));
     } finally {
       setBusy(false);
     }

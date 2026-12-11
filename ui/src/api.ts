@@ -84,4 +84,5 @@ export const api = {
   importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),
   importCommit: () => invoke<number>("import_commit"),
   importCancel: () => invoke<void>("import_cancel"),
+  exportBackup: (path: string, password: string) => invoke<void>("export_backup", { path, password }),
 };

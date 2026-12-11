@@ -177,6 +177,9 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Export
 - **Encrypted backup export:** writes a copy of the vault in the same `.vault` format, protected by a new password the user chooses (a fresh VK and salt), which can be opened with "Open vault".
+  - The copy also gets a fresh vault ID and no recovery wrap: the recovery key doesn't open backups, and the UI says so. Everything is copied, Trash included.
+  - The file is read back and decrypted with the backup password before the export reports success.
+  - Exporting over the vault that is open is refused (paths compared after canonicalizing). Replacing another existing file is allowed, since the save dialog already asked; exports get no rolling backups.
 - v1 has no plaintext export.
 
 ### Vault file safety

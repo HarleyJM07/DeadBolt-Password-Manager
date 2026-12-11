@@ -3,6 +3,7 @@ import { api, isApiError } from "../api";
 import { KEYSTORE_NAME, type QuickUnlockStatus, type Settings as SettingsData } from "../types";
 import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
+import ExportBackup from "./Export";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
@@ -280,6 +281,10 @@ export default function Settings({
       <div className="form-row">
         <label>Import</label>
         <ImportFromBitwarden onImported={onImported} />
+      </div>
+      <div className="form-row">
+        <label>Backup</label>
+        <ExportBackup />
       </div>
     </div>
   );
