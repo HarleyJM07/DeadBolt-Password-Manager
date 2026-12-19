@@ -70,6 +70,8 @@ jobs:
   # Unsigned packages, to catch bundling problems before a release does
   # and to have something to try between releases.
   bundle:
+    # Without a name, the job is named after every matrix value, file lists included.
+    name: bundle (${{ matrix.os }})
     needs: clippy-test
     if: github.event_name != 'pull_request'
     strategy:

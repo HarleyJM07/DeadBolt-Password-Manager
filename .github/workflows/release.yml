@@ -35,6 +35,8 @@ jobs:
       - run: python3 .github/scripts/release.py check-version "$GITHUB_REF_NAME"
 
   build:
+    # Without a name, the job is named after every matrix value, file lists included.
+    name: build (${{ matrix.os }})
     needs: check
     # Required reviewers and a v* tag rule on this environment gate the key.
     environment: release
