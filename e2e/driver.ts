@@ -2,7 +2,7 @@
 // small W3C WebDriver client to operate it.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -41,6 +41,15 @@ export class Profile {
     writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false }));
   }
 
+  get logFile() {
+    return join(this.dir, "driver.log");
+  }
+
+  /** The end of what tauri-driver, the native driver and the app printed. */
+  log(): string {
+    return existsSync(this.logFile) ? readFileSync(this.logFile, "utf8").slice(-3000) : "(no driver output)";
+  }
+
   remove() {
     rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -61,7 +70,9 @@ export class App {
     if (process.env.EDGEWEBDRIVER) args.push("--native-driver", join(process.env.EDGEWEBDRIVER, "msedgedriver.exe"));
     // A private D-Bus session, so the app can't reach the user's keyring.
     const [cmd, ...rest] = WINDOWS ? ["tauri-driver", ...args] : ["dbus-run-session", "--", "tauri-driver", ...args];
-    const driver = spawn(cmd, rest, { env: profile.env, stdio: "ignore", detached: !WINDOWS });
+    const log = openSync(profile.logFile, "a");
+    const driver = spawn(cmd, rest, { env: profile.env, stdio: ["ignore", log, log], detached: !WINDOWS });
+    closeSync(log);
     const failed = new Promise<never>((_, reject) => {
       driver.once("error", (e) => reject(new Error(`couldn't start ${cmd}: ${e.message}`)));
       driver.once("exit", (code) => reject(new Error(`tauri-driver exited early (${code})`)));
@@ -78,6 +89,7 @@ export class App {
       return new App(driver, sessionId);
     } catch (e) {
       kill(driver);
+      annotate("The app didn't start", `${describe(e)}\n${profile.log()}`);
       throw e;
     }
   }
@@ -153,6 +165,22 @@ export class App {
       ok?: unknown;
       error?: unknown;
     }>;
+  }
+}
+
+/** An error with its chain of causes. */
+export function describe(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  return e.cause === undefined ? e.message : `${e.message}\n  because: ${describe(e.cause)}`;
+}
+
+/** Report a failure on the GitHub run page, readable without opening the log. */
+export function annotate(title: string, message: string) {
+  if (process.env.GITHUB_ACTIONS) {
+    const escaped = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+    console.log(`::error title=${title}::${escaped}`);
+  } else {
+    console.error(`${title}: ${message}`);
   }
 }
 

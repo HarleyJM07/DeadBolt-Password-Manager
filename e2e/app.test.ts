@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { App, Profile } from "./driver.ts";
+import { App, Profile, annotate, describe } from "./driver.ts";
 
 const PASSWORD = "correct horse battery staple";
 const NEW_PASSWORD = "a different long password";
@@ -38,7 +38,8 @@ function step(name: string, run: () => Promise<void>) {
       await run();
     } catch (e) {
       failed = true;
-      t.diagnostic(`page text: ${await app.text().catch(() => "(unavailable)")}`);
+      const page = await app.text().catch(() => "(unavailable)");
+      annotate(`e2e step failed`, `${name}\n${describe(e)}\npage text: ${page}\ndriver output:\n${profile.log()}`);
       throw e;
     }
   });
