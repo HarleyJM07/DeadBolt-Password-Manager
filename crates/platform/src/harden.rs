@@ -10,13 +10,16 @@
 ///
 /// Windows: other processes of the same user can no longer open this one to
 /// read or change its memory (administrators can still get around it), and
-/// Windows is asked to keep memory contents out of crash reports.
+/// Windows is asked to keep memory contents out of crash reports. If the
+/// app was started as administrator, it also gives up the privilege to open
+/// any process, so the web view processes it starts don't inherit it.
 pub fn harden_process() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
     #[cfg(windows)]
     {
         windows::limit_crash_reports();
+        windows::drop_debug_privilege();
         windows::restrict_access()?;
     }
     Ok(())
@@ -25,14 +28,16 @@ pub fn harden_process() -> std::io::Result<()> {
 #[cfg(windows)]
 mod windows {
     use std::io::Error;
-    use std::ptr::null_mut;
+    use std::ptr::{null, null_mut};
 
-    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::{
-        DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity,
+        AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, LUID_AND_ATTRIBUTES,
+        LookupPrivilegeValueW, PSECURITY_DESCRIPTOR, SE_PRIVILEGE_REMOVED, SetKernelObjectSecurity,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
     };
     use windows_sys::Win32::System::Diagnostics::Debug::{
         SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
@@ -40,7 +45,7 @@ mod windows {
     use windows_sys::Win32::System::ErrorReporting::{
         WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags,
     };
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     /// Who may open this process, in SDDL:
     /// - SYSTEM (`SY`): everything.
@@ -81,6 +86,42 @@ mod windows {
         // SAFETY: allocated by the conversion above and not used again.
         unsafe { LocalFree(descriptor) };
         result
+    }
+
+    /// Remove SeDebugPrivilege, which overrides every process's access list.
+    /// Only administrators have it, normally switched off, but .NET programs
+    /// (PowerShell among them) switch it on and pass it to what they start.
+    /// Best effort: without it there is nothing to remove.
+    pub(super) fn drop_debug_privilege() {
+        let name: Vec<u16> = "SeDebugPrivilege\0".encode_utf16().collect();
+        let mut luid = LUID::default();
+        // SAFETY: a null system name means this computer; `name` is
+        // NUL-terminated and `luid` a valid out-pointer.
+        if unsafe { LookupPrivilegeValueW(null(), name.as_ptr(), &mut luid) } == 0 {
+            return;
+        }
+        let mut token: HANDLE = null_mut();
+        // SAFETY: the pseudo-handle is always valid; `token` is a valid
+        // out-pointer.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) }
+            == 0
+        {
+            return;
+        }
+        let remove = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_REMOVED,
+            }],
+        };
+        // SAFETY: `token` was just opened with the right this needs, and is
+        // closed only here; `remove` holds the one entry it declares; the
+        // previous state is optional.
+        unsafe {
+            AdjustTokenPrivileges(token, 0, &remove, 0, null_mut(), null_mut());
+            CloseHandle(token);
+        }
     }
 
     /// Best effort: an administrator can still configure full crash dumps.
@@ -159,6 +200,8 @@ mod tests {
             std::io::stdin().read_line(&mut line).unwrap();
             return;
         }
+        // As an administrator the test may hold the privilege to open anything.
+        super::windows::drop_debug_privilege();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -181,14 +224,15 @@ mod tests {
         open(pid, PROCESS_VM_READ).expect("readable before hardening");
         input.write_all(b"\n").unwrap();
         wait_for("hardened");
-        for access in [
-            PROCESS_VM_READ,
-            PROCESS_VM_WRITE,
-            PROCESS_DUP_HANDLE,
-            WRITE_DAC,
+        for (name, access) in [
+            ("read memory", PROCESS_VM_READ),
+            ("write memory", PROCESS_VM_WRITE),
+            ("duplicate handles", PROCESS_DUP_HANDLE),
+            ("rewrite the access list", WRITE_DAC),
         ] {
-            let error = open(pid, access).expect_err("refused after hardening");
-            assert_eq!(error.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+            let result = open(pid, access);
+            let error = result.expect_err(name).raw_os_error();
+            assert_eq!(error, Some(ERROR_ACCESS_DENIED as i32), "{name}");
         }
         open(pid, PROCESS_QUERY_LIMITED_INFORMATION).expect("still visible");
 
