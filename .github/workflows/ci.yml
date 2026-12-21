@@ -107,6 +107,20 @@ jobs:
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir.zip"
           Expand-Archive "$dir.zip" $dir
           "NATIVE_DRIVER=$dir\msedgedriver.exe" >> $env:GITHUB_ENV
+      # The driver asks WebView2 for a debugging port through an environment
+      # variable, which WebView2 150+ ignores in elevated processes, and
+      # everything here runs elevated. A machine policy still works:
+      # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+      - name: Let the driver connect to WebView2
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $port = 9333
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name 'deadbolt.exe' -Value "--remote-debugging-port=$port" -PropertyType String | Out-Null
+          "WEBVIEW2_DEBUG_PORT=$port" >> $env:GITHUB_ENV
       - run: npm ci
       - run: npx tauri build --debug --no-bundle --ci
       - if: runner.os == 'Linux'

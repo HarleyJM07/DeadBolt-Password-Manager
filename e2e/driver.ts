@@ -82,12 +82,16 @@ export class App {
       driver.once("exit", (code) => reject(new Error(`tauri-driver exited early (${code})`)));
     });
     failed.catch(() => {}); // it also exits when stopped on purpose
+    // Where CI makes WebView2 listen (see ci.yml). Naming the port makes the
+    // Edge driver connect to it instead of waiting for WebView2 to announce one.
+    const port = process.env.WEBVIEW2_DEBUG_PORT;
+    const appArgs = port ? [`--remote-debugging-port=${port}`] : [];
     try {
       await Promise.race([failed, until("tauri-driver to start", () => request("GET", "/status").then(() => true))]);
       const { sessionId } = (await Promise.race([
         failed,
         request("POST", "/session", {
-          capabilities: { alwaysMatch: { "tauri:options": { application: APP } } },
+          capabilities: { alwaysMatch: { "tauri:options": { application: APP, args: appArgs } } },
         }),
       ])) as { sessionId: string };
       return new App(driver, sessionId);
