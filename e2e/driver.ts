@@ -1,5 +1,9 @@
-// Starts the real app under tauri-driver with a throwaway profile, and a
+// Starts the real app and a WebDriver server with a throwaway profile, and a
 // small W3C WebDriver client to operate it.
+//
+// On Linux, tauri-driver launches the app. On Windows, WebView2 ignores the
+// Edge driver's launch settings in elevated processes, which is how GitHub's
+// runners work, so the app is started first and the driver attached to it.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -47,7 +51,7 @@ export class Profile {
     return join(this.dir, "driver.log");
   }
 
-  /** The end of what tauri-driver, the native driver and the app printed. */
+  /** The end of what the WebDriver server and the app printed. */
   log(): string {
     return existsSync(this.logFile) ? readFileSync(this.logFile, "utf8").slice(-3000) : "(no driver output)";
   }
@@ -57,46 +61,79 @@ export class Profile {
   }
 }
 
+/** Everything started for one run of the app. */
+class Processes {
+  private readonly running: ChildProcess[] = [];
+  private readonly profile: Profile;
+  private fail!: (e: Error) => void;
+  /** Rejects when any of them fails to start or exits by itself. */
+  readonly failed = new Promise<never>((_, reject) => (this.fail = reject));
+
+  constructor(profile: Profile) {
+    this.profile = profile;
+    this.failed.catch(() => {}); // they also exit when stopped on purpose
+  }
+
+  start(cmd: string, ...args: string[]) {
+    const log = openSync(this.profile.logFile, "a");
+    // Its own process group, so stopping it also stops what it started.
+    const child = spawn(cmd, args, { env: this.profile.env, stdio: ["ignore", log, log], detached: !WINDOWS });
+    closeSync(log);
+    child.once("error", (e) => this.fail(new Error(`couldn't start ${cmd}: ${e.message}`)));
+    child.once("exit", (code) => this.fail(new Error(`${cmd} exited early (${code})`)));
+    this.running.push(child);
+  }
+
+  async stop() {
+    for (const child of this.running.splice(0).reverse()) {
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+      const exited = new Promise((done) => child.once("exit", done));
+      if (WINDOWS) spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"]);
+      else process.kill(-child.pid);
+      await exited;
+    }
+  }
+}
+
 export class App {
-  private readonly driver: ChildProcess;
+  private readonly processes: Processes;
   private readonly session: string;
 
-  private constructor(driver: ChildProcess, session: string) {
-    this.driver = driver;
+  private constructor(processes: Processes, session: string) {
+    this.processes = processes;
     this.session = session;
   }
 
   static async start(profile: Profile): Promise<App> {
     if (!existsSync(APP)) throw new Error(`${APP} not found: run "npx tauri build --debug --no-bundle" first`);
-    const args = ["--port", String(PORT), "--native-port", String(PORT + 1)];
-    // Otherwise found on the PATH. Not GitHub's EDGEWEBDRIVER: that is set on
-    // Linux too, and matches Edge rather than the WebView2 runtime.
-    if (process.env.NATIVE_DRIVER) args.push("--native-driver", process.env.NATIVE_DRIVER);
-    // A private D-Bus session, so the app can't reach the user's keyring.
-    const [cmd, ...rest] = WINDOWS ? ["tauri-driver", ...args] : ["dbus-run-session", "--", "tauri-driver", ...args];
-    const log = openSync(profile.logFile, "a");
-    const driver = spawn(cmd, rest, { env: profile.env, stdio: ["ignore", log, log], detached: !WINDOWS });
-    closeSync(log);
-    const failed = new Promise<never>((_, reject) => {
-      driver.once("error", (e) => reject(new Error(`couldn't start ${cmd}: ${e.message}`)));
-      driver.once("exit", (code) => reject(new Error(`tauri-driver exited early (${code})`)));
-    });
-    failed.catch(() => {}); // it also exits when stopped on purpose
-    // Where CI makes WebView2 listen (see ci.yml). Naming the port makes the
-    // Edge driver connect to it instead of waiting for WebView2 to announce one.
-    const port = process.env.WEBVIEW2_DEBUG_PORT;
-    const appArgs = port ? [`--remote-debugging-port=${port}`] : [];
+    const processes = new Processes(profile);
+    const ready = () => until("the WebDriver server", () => request("GET", "/status").then(() => true));
+    const startSession = async (): Promise<unknown> => {
+      if (WINDOWS) {
+        const { NATIVE_DRIVER, WEBVIEW2_DEBUG_PORT } = process.env; // both from ci.yml
+        if (!NATIVE_DRIVER || !WEBVIEW2_DEBUG_PORT) throw new Error("NATIVE_DRIVER and WEBVIEW2_DEBUG_PORT must be set");
+        const debuggerAddress = `127.0.0.1:${WEBVIEW2_DEBUG_PORT}`;
+        processes.start(APP);
+        await until("WebView2's debugging port", async () => (await fetch(`http://${debuggerAddress}/json/version`)).ok);
+        processes.start(NATIVE_DRIVER, `--port=${PORT}`);
+        await ready();
+        return request("POST", "/session", {
+          capabilities: { alwaysMatch: { browserName: "webview2", "ms:edgeOptions": { debuggerAddress } } },
+        });
+      }
+      // A private D-Bus session, so the app can't reach the user's keyring.
+      const ports = ["--port", String(PORT), "--native-port", String(PORT + 1)];
+      processes.start("dbus-run-session", "--", "tauri-driver", ...ports);
+      await ready();
+      return request("POST", "/session", {
+        capabilities: { alwaysMatch: { "tauri:options": { application: APP } } },
+      });
+    };
     try {
-      await Promise.race([failed, until("tauri-driver to start", () => request("GET", "/status").then(() => true))]);
-      const { sessionId } = (await Promise.race([
-        failed,
-        request("POST", "/session", {
-          capabilities: { alwaysMatch: { "tauri:options": { application: APP, args: appArgs } } },
-        }),
-      ])) as { sessionId: string };
-      return new App(driver, sessionId);
+      const { sessionId } = (await Promise.race([processes.failed, startSession()])) as { sessionId: string };
+      return new App(processes, sessionId);
     } catch (e) {
-      kill(driver);
+      await processes.stop();
       annotate("The app didn't start", `${describe(e)}\n${profile.log()}`);
       throw e;
     }
@@ -106,9 +143,7 @@ export class App {
     try {
       await this.call("DELETE", "");
     } finally {
-      const exited = new Promise((done) => this.driver.once("exit", done));
-      kill(this.driver);
-      await exited;
+      await this.processes.stop();
     }
   }
 
@@ -217,11 +252,4 @@ async function until(what: string, check: () => Promise<boolean>) {
     await sleep(100);
   }
   throw new Error(`timed out waiting for ${what}`, { cause: last });
-}
-
-/** tauri-driver and everything it started. */
-function kill(driver: ChildProcess) {
-  if (driver.pid === undefined || driver.exitCode !== null) return;
-  if (WINDOWS) spawnSync("taskkill", ["/pid", String(driver.pid), "/t", "/f"]);
-  else process.kill(-driver.pid);
 }
