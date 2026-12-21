@@ -15,6 +15,9 @@ cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs 
 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
+npm test                                # UI component tests (Vitest, ui/src/**/*.test.tsx)
+npm run typecheck                       # UI and e2e types
+npx tauri build --debug --no-bundle && npm run e2e   # drive the real app (needs tauri-driver and WebKitWebDriver)
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
 
@@ -31,6 +34,8 @@ dbus-run-session -- sh -c 'printf pw | XDG_DATA_HOME=$(mktemp -d) gnome-keyring-
 Node comes from nvm (`. ~/.nvm/nvm.sh` in non-interactive shells). Linux needs the WebKitGTK dev packages from Tauri's prerequisites.
 
 Tests use `KdfParams::insecure_for_tests()` (cfg(test) only) to keep Argon2 fast. `format` tests need parseable params, so they share one 64 MiB derivation via a `OnceLock` fixture; follow that pattern rather than adding more real KDF runs.
+
+UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.ts`); a command without a mock is rejected. `ui/src/commands.test.ts` checks that `api.ts`, `lib.rs`, `build.rs` and the capability file list the same commands. The e2e suite (`e2e/`, Node's test runner plus a small WebDriver client) uses a throwaway profile and D-Bus session; keep it off the clipboard, which is the developer's real one. On Windows the profile can't be redirected, so it only runs in CI.
 
 ## Architecture
 

@@ -119,5 +119,4 @@ Quick unlock trades some protection for convenience; it is off by default.
 
 - Locking key memory into RAM (`mlock` / `VirtualLock`).
 - A Windows counterpart to the Linux non-dumpable flag.
-- Automated UI and end-to-end tests in CI.
 - Code-signed Windows installers.

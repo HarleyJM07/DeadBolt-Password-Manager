@@ -1,0 +1,175 @@
+// End-to-end smoke test: the real app, a real vault file. The steps build on
+// each other, so the first failure skips the rest.
+//
+//   npx tauri build --debug --no-bundle && npm run e2e
+//
+// Never copies to the clipboard: on a developer's machine that is the real one.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { App, Profile } from "./driver.ts";
+
+const PASSWORD = "correct horse battery staple";
+const NEW_PASSWORD = "a different long password";
+const SECRET = "s3cret-Entry-pw";
+
+let profile: Profile;
+let app: App;
+let vault: string;
+let recoveryKey: string;
+let failed = false;
+
+before(async () => {
+  profile = new Profile();
+  vault = join(profile.dir, "test.vault");
+  app = await App.start(profile);
+});
+after(async () => {
+  await app?.stop();
+  profile?.remove();
+});
+
+function step(name: string, run: () => Promise<void>) {
+  test(name, async (t) => {
+    if (failed) return t.skip("an earlier step failed");
+    try {
+      await run();
+    } catch (e) {
+      failed = true;
+      t.diagnostic(`page text: ${await app.text().catch(() => "(unavailable)")}`);
+      throw e;
+    }
+  });
+}
+
+/** An input in the form row with this label. */
+const field = (label: string) =>
+  `//div[contains(@class,'form-row')][label[normalize-space()='${label}']]//input`;
+const item = (title: string) => `//section[@class='list']//li[contains(., '${title}')]`;
+
+async function unlock(password: string) {
+  await app.type("//input[@id='pw']", password);
+  await app.button("Unlock");
+}
+
+step("first run offers to create a vault", async () => {
+  await app.see("Create a new vault");
+  // The save dialog is a native window WebDriver can't reach, so make the
+  // vault through IPC. Setup.tsx is covered by the component tests.
+  assert.deepEqual(await app.invoke("create_vault", { path: vault, password: PASSWORD }), { ok: null });
+  await app.refresh();
+  await app.see("Nothing here.");
+});
+
+step("a new login is listed, with its password masked until revealed", async () => {
+  // Not the folder sidebar's "+ New".
+  await app.click("//section[@class='list']//button[normalize-space()='+ New']");
+  await app.type(field("Title"), "Example Mail");
+  await app.type(field("Username"), "someone@example.com");
+  await app.type(field("Password"), SECRET);
+  await app.button("Save");
+  await app.see("••••••••");
+  await app.see("someone@example.com");
+  assert.ok(!(await app.source()).includes(SECRET), "password not in the page");
+
+  await app.button("Reveal");
+  await app.see(SECRET);
+  await app.button("Hide");
+  await app.see("••••••••");
+  assert.ok(!(await app.source()).includes(SECRET), "password gone again");
+});
+
+step("the vault file holds nothing readable", async () => {
+  const bytes = readFileSync(vault).toString("latin1");
+  assert.ok(bytes.startsWith("PWMVAULT"));
+  for (const text of [SECRET, PASSWORD, "Example Mail", "someone@example.com"]) {
+    assert.ok(!bytes.includes(text), `${text} is not in the file`);
+  }
+});
+
+step("search finds entries, but never by password", async () => {
+  const search = "//input[@type='search']";
+  await app.type(search, "someone");
+  await app.click(item("Example Mail"));
+  await app.type(search, SECRET);
+  await app.see("Nothing here.");
+  await app.type(search, "example");
+  await app.click(item("Example Mail"));
+});
+
+step("the webview can't use anything it wasn't granted", async () => {
+  for (const cmd of ["plugin:dialog|message", "plugin:updater|check", "plugin:event|emit"]) {
+    const { error } = await app.invoke(cmd, {});
+    assert.match(String(error), /not allowed/, cmd);
+  }
+});
+
+step("locking hides everything and needs the right password", async () => {
+  await app.button("Lock");
+  await app.see("Vault locked");
+  assert.ok(!(await app.source()).includes("Example Mail"));
+  assert.deepEqual((await app.invoke("list_entries", { query: null, trash: false })).ok, undefined);
+
+  await unlock("not the password");
+  await app.see("Wrong password.");
+  await unlock(PASSWORD);
+  await app.click(item("Example Mail"));
+});
+
+step("trashed entries can be restored", async () => {
+  await app.button("Move to trash");
+  await app.see("Nothing here.");
+  await app.button("Trash");
+  await app.click(item("Example Mail"));
+  await app.button("Restore");
+  await app.see("Nothing here.");
+  await app.button("All items");
+  await app.click(item("Example Mail"));
+});
+
+step("the unlock time can be changed", async () => {
+  await app.button("Settings");
+  await app.click("//div[label[normalize-space()='Unlock time']]//button[normalize-space()='Change…']");
+  await app.type("//input[@id='unlock-cost-pw']", "not the password");
+  await app.button("Change unlock time");
+  await app.see("Your master password is wrong.");
+  await app.click("//select[@id='unlock-seconds']/option[@value='2']");
+  await app.type("//input[@id='unlock-cost-pw']", PASSWORD);
+  await app.button("Change unlock time");
+  // Which one depends on how fast the machine is.
+  await app.see(/Unlock time changed|No change needed/);
+});
+
+step("a recovery key resets a forgotten password", async () => {
+  await app.button("Create recovery key");
+  await app.see("This is the only time it is shown.");
+  recoveryKey = /(?:[A-Z2-7]{4}-){13}[A-Z2-7]{4}/.exec(await app.text())?.[0] ?? "";
+  assert.ok(recoveryKey, "recovery key shown");
+  await app.click("//div[@class='recovery']//input[@type='checkbox']");
+  await app.button("Done");
+  await app.button("Lock");
+
+  await app.button("Forgot password?");
+  await app.type("//textarea[@id='recovery-key']", recoveryKey);
+  await app.button("Unlock");
+  await app.see("Set a new master password");
+  await app.type("//input[@id='new-pw']", NEW_PASSWORD);
+  await app.type("//input[@id='confirm-pw']", NEW_PASSWORD);
+  await app.button("Change password");
+  await app.click(item("Example Mail"));
+});
+
+step("after a restart the vault is remembered and only the new password opens it", async () => {
+  await app.stop();
+  app = await App.start(profile);
+  await app.see("Vault locked");
+  await app.see("test.vault");
+  await unlock(PASSWORD);
+  await app.see("Wrong password.");
+  await unlock(NEW_PASSWORD);
+  await app.click(item("Example Mail"));
+  await app.button("Reveal");
+  await app.see(SECRET);
+});

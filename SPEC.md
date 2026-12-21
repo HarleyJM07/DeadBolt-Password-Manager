@@ -225,11 +225,12 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Fuzz targets for the vault parser and the Bitwarden importers.
 - Property tests for the generator (length, character classes, distribution sanity).
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
-- Frontend: component tests (Vitest + Testing Library) and a few end-to-end smoke tests with tauri-driver on Windows and Linux CI. **Not built yet**: v1 relies on the Rust tests plus manual end-to-end runs; adding these is the first item after v1.
-- CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend lint and tests, and builds the packages on both OSes.
+- Frontend: component tests (Vitest + Testing Library, `ui/src/**/*.test.tsx`), with the Rust side mocked at the IPC boundary. One test checks that the UI, the command handler, `build.rs` and the capability file agree on the list of commands, and that the webview is granted nothing else.
+- End-to-end smoke tests (`e2e/`) drive a debug build through tauri-driver on Windows and Linux CI: create a vault, add, reveal, search, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs, the clipboard, quick unlock, and OS lock and sleep events.
+- CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
-- After v1: `mlock` of key memory, frontend/e2e tests in CI, a Windows equivalent of the Linux non-dumpable flag.
+- After v1: `mlock` of key memory, a Windows equivalent of the Linux non-dumpable flag.
 - Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
