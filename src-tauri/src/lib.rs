@@ -6,6 +6,7 @@ mod commands;
 mod dto;
 mod error;
 mod instance;
+mod key_memory;
 mod private_file;
 mod quick_unlock;
 mod state;
@@ -40,15 +41,18 @@ fn already_running(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
-    // Debug builds stay dumpable so a debugger can attach.
-    #[cfg(not(debug_assertions))]
+    // Linux debug builds stay dumpable so a debugger can attach. On Windows a
+    // debugger that starts the app isn't affected, and hardening debug builds
+    // lets the end-to-end tests show that WebView2 copes with it.
+    #[cfg(any(windows, not(debug_assertions)))]
     if let Err(e) = platform::harden_process() {
         // Not fatal: the vault is still encrypted at rest. Say why on stderr.
         #[allow(clippy::print_stderr)]
         {
-            eprintln!("warning: could not disable core dumps: {e}");
+            eprintln!("warning: could not protect the app's memory: {e}");
         }
     }
+    key_memory::install();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

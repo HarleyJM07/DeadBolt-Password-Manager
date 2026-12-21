@@ -1,6 +1,6 @@
 [package]
 name = "platform"
-description = "OS integrations: lock/sleep notifications. The only crate allowed to use unsafe (Windows FFI)."
+description = "OS integrations: lock/sleep notifications, keystore, memory protection. The only crate allowed to use unsafe (Windows FFI)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,7 @@ thiserror = "2.0.21"
 zeroize = "1.9.2"
 
 [lints.rust]
-# Windows notifications need raw Win32 calls. Each unsafe block carries a
+# Win32 calls and locked memory need it. Each unsafe block carries a
 # SAFETY comment; everything else in the workspace keeps unsafe forbidden.
 unsafe_code = "allow"
 missing_debug_implementations = "warn"
@@ -23,14 +23,14 @@ undocumented_unsafe_blocks = "warn"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 getrandom = "0.4.4"
-rustix = { version = "1.1.6", default-features = false, features = ["process", "std"] }
+rustix = { version = "1.1.6", default-features = false, features = ["mm", "process", "std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 serde = "1.0.230"
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 
 [target."cfg(windows)".dependencies]
 windows = { version = "0.101.0", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams", "Foundation"] }
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_Power", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_Debug", "Win32_System_ErrorReporting", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_Power", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
 serde = "1.0.230"

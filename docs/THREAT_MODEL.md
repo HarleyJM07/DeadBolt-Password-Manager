@@ -54,6 +54,7 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 - On Linux the vault, its backups, `config.json` and `quick-unlock.json` are created readable only by you (0600, folders 0700). On Windows they live under your profile, which other users can't read.
 - Other users can't read the app's memory, your clipboard, or your Secret Service (Linux) or Windows Hello keys.
 - In release builds on Linux the app process is marked non-dumpable: a crash writes no core file with decrypted secrets, and even processes running as *you* can't attach a debugger to it or read its memory through `/proc` (root still can).
+- On Windows, your other programs can't open DeadBolt's process to read or change its memory, or lift that restriction. This raises the bar rather than closing the door: administrators can get around it, and so can malware running as you, for example by tampering with DeadBolt before it starts.
 
 **Residual risks**
 - A vault saved somewhere world-readable by your own choice (a shared folder) is only as safe as case 1.
@@ -92,13 +93,13 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 
 **Residual risks**
 - If the web view were compromised while the vault is unlocked (for example through a WebKit bug), it could call the same commands the UI does, including revealing every secret. The design keeps secrets out of the web view's *routine* data; it doesn't stop an attacker who controls the web view.
-- The master password, revealed fields and fields you are editing pass through the web view's JavaScript, which runs in a separate renderer process. Its memory can't be wiped reliably (strings are garbage-collected), and that process isn't covered by the non-dumpable flag.
+- The master password, revealed fields and fields you are editing pass through the web view's JavaScript, which runs in a separate renderer process. Its memory can't be wiped reliably (strings are garbage-collected), and that process isn't covered by these process protections.
 
 ## Memory, disk and clipboard
 
 - Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard) can't be wiped.
-- **Swap and hibernation**: DeadBolt doesn't yet lock its memory into RAM, so the OS may write secrets to swap or a hibernation file. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
-- **Windows crash reports**: there's no Windows equivalent of the Linux non-dumpable flag yet. If Windows Error Reporting is configured to keep full crash dumps, a crash while unlocked could write secrets to disk.
+- **Swap and hibernation**: the vault key and the keys that wrap it are locked into RAM, so the OS doesn't write them to swap (unless it refuses the lock, in which case DeadBolt carries on without). Decrypted entries, the master password while it is being checked, and the web view's memory are **not** locked and may reach swap. Hibernation writes all of RAM to disk, locked or not; DeadBolt locks the vault first, but can't wipe the web view's memory. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
+- **Windows crash reports**: DeadBolt asks Windows to leave heap memory out of crash reports. An administrator can still set up full crash dumps, and then a crash while unlocked could write secrets to disk.
 - **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock, if it still holds what DeadBolt copied). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, a clipboard manager may keep its own history of copied passwords; DeadBolt can't stop that. Turn off history in your clipboard manager or exclude DeadBolt from it.
 
 ## Locking
@@ -117,6 +118,4 @@ Quick unlock trades some protection for convenience; it is off by default.
 
 ## Known gaps, planned after v1
 
-- Locking key memory into RAM (`mlock` / `VirtualLock`).
-- A Windows counterpart to the Linux non-dumpable flag.
 - Code-signed Windows installers.

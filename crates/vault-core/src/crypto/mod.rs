@@ -19,7 +19,7 @@ pub use aead::{
     wrap_key,
 };
 pub use kdf::{KdfParams, SALT_LEN, Salt, derive_kek_from_secret, derive_password_kek};
-pub use keys::{KEY_LEN, SecretKey};
+pub use keys::{KEY_LEN, KeyMemory, KeyMemoryProvider, SecretKey, set_key_memory};
 pub use recovery::{RECOVERY_KEY_CHARS, RecoveryKey, RecoveryKeyError};
 
 /// Errors from cryptographic operations. Messages never contain secret data.

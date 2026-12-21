@@ -58,7 +58,7 @@ Update details:
 
 ### Proposed crate/workspace layout
 - `crates/vault-core`: crypto, the file format, the vault model and import/export. It has **no Tauri dependency**, so it can be unit-tested and fuzzed on its own.
-- `crates/platform`: OS integrations (lock and sleep events; keystore/biometrics to come). The only crate allowed `unsafe`, for Win32 FFI. Clipboard handling lives in `src-tauri` (`arboard`).
+- `crates/platform`: OS integrations (lock and sleep events, keystore, locked memory, process hardening). The only crate allowed `unsafe`, for Win32 FFI and locked memory. Clipboard handling lives in `src-tauri` (`arboard`).
 - `src-tauri`: the Tauri app, IPC commands, the app state machine and the updater.
 - `ui/`: the React + TypeScript frontend (Vite).
 
@@ -76,7 +76,8 @@ Update details:
 - KDF: **Argon2id** (`argon2` crate).
 - AEAD: **XChaCha20-Poly1305** (`chacha20poly1305` crate), with 192-bit random nonces.
 - RNG: the OS CSPRNG (`getrandom` / `OsRng`).
-- Secret memory: `zeroize` and `secrecy`. Locking key pages in RAM (`mlock`/`VirtualLock`) is deferred until after v1; see `docs/THREAT_MODEL.md` (swap).
+- Secret memory: `zeroize`, through the `SecretString` and `SecretKey` types.
+- Key memory: every `SecretKey` (the VK and KEKs) stays at one address and gets a page of its own, locked into RAM (`mlock`/`VirtualLock`) so it isn't written to swap. `vault-core` takes the memory through a hook (`set_key_memory`) that the app fills from `platform`. If the OS refuses to lock more, keys fall back to the heap. Decrypted entries and Argon2's working memory are not locked: they are too large for the limits the OS sets. See `docs/THREAT_MODEL.md` (swap).
 
 ### Key hierarchy
 ```
@@ -213,7 +214,8 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ## 9. Security Requirements (checklist)
 - [x] No secret ever appears in logs, panics, error messages, or IPC metadata responses. (The app has no logging; import and recovery-key errors are tested not to quote input.)
 - [x] All secret types implement `Zeroize` and do not implement `Debug` or `Display`, or redact in them.
-- [x] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds. This also stops other processes of the same user from attaching with `ptrace` or reading the app's memory through `/proc`. Windows has no equivalent yet.
+- [x] Core dumps are disabled on Linux (`prctl(PR_SET_DUMPABLE, 0)`) in release builds. This also stops other processes of the same user from attaching with `ptrace` or reading the app's memory through `/proc`.
+- [x] On Windows, the process's access list lets the user's other programs see, wait for and end DeadBolt, but not read or change its memory, duplicate its handles, or rewrite the list. Windows Error Reporting is asked to leave heap memory out of crash reports. Debug builds do this too, so the end-to-end tests cover it.
 - [x] Release builds have devtools off (Tauri's `devtools` feature is not enabled), a strict CSP, and only the minimal Tauri capabilities.
 - [x] Update packages are verified against the update-signing key before install, and the signed version must match the announced one. The manifest itself is not signed, so a malicious server can still withhold updates (freeze), but can't install anything not signed with our key.
 - [x] Dependencies are audited in CI with `cargo audit` and `npm audit` (`cargo deny` not adopted).
@@ -230,7 +232,6 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
-- After v1: `mlock` of key memory, a Windows equivalent of the Linux non-dumpable flag.
 - Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.

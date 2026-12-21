@@ -39,7 +39,7 @@ UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.t
 
 ## Architecture
 
-Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
 `src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 
@@ -54,7 +54,7 @@ Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage),
 Model methods take `now: u64` instead of reading the clock, so tests stay deterministic.
 
 - `vault-core` must not depend on Tauri, UI, or OS-integration crates.
-- `unsafe_code` is forbidden workspace-wide. Only `platform` overrides it (Win32 FFI), with `clippy::undocumented_unsafe_blocks` on: every `unsafe` block needs a `// SAFETY:` comment. Check Windows-only code from Linux with `cargo clippy -p platform --all-targets --target x86_64-pc-windows-msvc` (needs `rustup target add x86_64-pc-windows-msvc`). The app crate can't be cross-checked (its TLS stack needs a Windows C toolchain), so `platform` asserts at compile time that the futures the app awaits are `Send`, which Tauri commands require; keep that check in sync with the public async API.
+- `unsafe_code` is forbidden workspace-wide. Only `platform` overrides it (Win32 FFI, locked memory), with `clippy::undocumented_unsafe_blocks` on: every `unsafe` block needs a `// SAFETY:` comment. Check Windows-only code from Linux with `cargo clippy -p platform --all-targets --target x86_64-pc-windows-msvc` (needs `rustup target add x86_64-pc-windows-msvc`). The app crate can't be cross-checked (its TLS stack needs a Windows C toolchain), so `platform` asserts at compile time that the futures the app awaits are `Send`, which Tauri commands require; keep that check in sync with the public async API.
 
 ## Security invariants
 
@@ -62,6 +62,7 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 - Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.
+- Keep key material in `SecretKey`, not a plain array: the app backs it with RAM-locked pages (`src-tauri/src/key_memory.rs`). Each key uses a whole page, so it is for keys only.
 - Vault file writes are atomic (temp file + fsync + rename) with rolling backups.
 - Any change to the on-disk format requires a version bump, a migration, updated `docs/FORMAT.md`, and a new test vector. Never regenerate `crates/vault-core/tests/vectors/*.vault` to make a test pass.
 - `format::SealedVault::header()` is unauthenticated until `open()` succeeds; don't make trust decisions from it.
