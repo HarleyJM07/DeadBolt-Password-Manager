@@ -38,6 +38,8 @@ const COMMANDS: &[&str] = &[
     "remove_recovery_key",
     "unlock_with_recovery_key",
     "change_master_password",
+    "get_unlock_cost",
+    "set_unlock_cost",
     "import_preview",
     "import_commit",
     "import_cancel",

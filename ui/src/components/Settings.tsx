@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, isApiError } from "../api";
-import { KEYSTORE_NAME, type QuickUnlockStatus, type Settings as SettingsData } from "../types";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { api, errorMessage, isApiError } from "../api";
+import {
+  KEYSTORE_NAME,
+  type QuickUnlockStatus,
+  type Settings as SettingsData,
+  type UnlockCost as UnlockCostData,
+} from "../types";
 import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
 import ExportBackup from "./Export";
@@ -8,6 +13,7 @@ import Updates from "./Updates";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
+const UNLOCK_SECONDS = [1, 2, 3, 5];
 const QUICK_UNLOCK_DAYS = [1, 3, 7, 14, 30, 60, 90];
 
 function MasterPassword({ onChanged }: { onChanged: () => void }) {
@@ -33,6 +39,106 @@ function MasterPassword({ onChanged }: { onChanged: () => void }) {
               Change…
             </button>
             {done && <span className="muted small">Password changed</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** How long unlocking takes, which is also what each password guess costs. */
+function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e: unknown) => void }) {
+  const [cost, setCost] = useState<UnlockCostData | null>(null);
+  const [open, setOpen] = useState(false);
+  const [seconds, setSeconds] = useState(UNLOCK_SECONDS[0]);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.getUnlockCost().then(setCost).catch(onError);
+  }, [onError]);
+
+  const close = () => {
+    setOpen(false);
+    setPassword("");
+    setError(null);
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.setUnlockCost(password, seconds);
+      const changed = next.memoryMib !== cost?.memoryMib || next.passes !== cost?.passes;
+      setResult(changed ? "Unlock time changed" : "No change needed");
+      setCost(next);
+      close();
+      if (changed) onChanged();
+    } catch (err) {
+      setError(
+        isApiError(err) && err.kind === "wrongPassword" ? "Your master password is wrong." : errorMessage(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!cost) return null;
+  return (
+    <div className="form-row">
+      <label>Unlock time</label>
+      <div>
+        <p className="hint muted" id="unlock-cost">
+          Each password guess takes {cost.memoryMib} MiB of memory and {cost.passes} passes. A longer unlock
+          time makes a stolen vault file harder to crack.
+        </p>
+        {open ? (
+          <form className="change-password" onSubmit={submit}>
+            <label htmlFor="unlock-seconds">Time to unlock on this computer</label>
+            <select
+              id="unlock-seconds"
+              value={seconds}
+              disabled={busy}
+              onChange={(e) => setSeconds(Number(e.target.value))}
+            >
+              {UNLOCK_SECONDS.map((s) => (
+                <option key={s} value={s}>
+                  About {s} second{s === 1 ? "" : "s"}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="unlock-cost-pw">Master password</label>
+            <input
+              id="unlock-cost-pw"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {error && <p className="error">{error}</p>}
+            <p className="hint muted">
+              Slower computers will take longer to open this vault. Changing this turns off quick unlock; turn
+              it on again afterwards.
+            </p>
+            <div className="row end">
+              <button type="button" className="link" disabled={busy} onClick={close}>
+                Cancel
+              </button>
+              <button type="submit" className="primary" disabled={!password || busy}>
+                {busy ? "Measuring…" : "Change unlock time"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="row">
+            <button type="button" onClick={() => (setOpen(true), setResult(null))}>
+              Change…
+            </button>
+            {result && <span className="muted small">{result}</span>}
           </div>
         )}
       </div>
@@ -272,6 +378,7 @@ export default function Settings({
       </div>
 
       <MasterPassword onChanged={() => setQuickUnlockKey((k) => k + 1)} />
+      <UnlockTime onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
       <RecoveryKeySetting onError={onError} />
       <QuickUnlock
         key={quickUnlockKey}

@@ -203,6 +203,20 @@ impl UnlockedVault {
         self.write(&self.header.clone(), None)
     }
 
+    /// Change how much work a password guess takes, keeping the password,
+    /// and save. `password` must be the current master password: it is
+    /// checked first, so a typo can't become the new one. Returns false,
+    /// changing nothing, if the vault already uses `kdf`. Otherwise quick
+    /// unlock stops working, as after a password change.
+    pub fn change_kdf(&mut self, password: &str, kdf: KdfParams) -> Result<bool, Error> {
+        self.check_password(password)?;
+        if self.header.kdf == kdf {
+            return Ok(false);
+        }
+        self.change_password(password, kdf)?;
+        Ok(true)
+    }
+
     /// Change the master password and save. On failure, the old password
     /// stays in effect both in memory and on disk.
     pub fn change_password(&mut self, new_password: &str, kdf: KdfParams) -> Result<(), Error> {
@@ -526,6 +540,37 @@ mod tests {
         a.save_overwriting().unwrap();
         let reopened = UnlockedVault::open(&path, PW, 0).unwrap();
         assert_eq!(reopened.vault(), a.vault());
+    }
+
+    #[test]
+    fn change_kdf_needs_the_password_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        add_login(&mut v, "kept");
+        let recovery = v.create_recovery_key().unwrap();
+        let secret = [42u8; 32];
+        let wrap = v.quick_unlock_wrap(&secret).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let stronger = KdfParams::new(KdfParams::MIN_M_COST_KIB, 3, 1).unwrap();
+
+        assert!(matches!(
+            v.change_kdf("a typo", stronger),
+            Err(Error::WrongPassword)
+        ));
+        assert!(!v.change_kdf(PW, kdf()).unwrap(), "already in use");
+        assert_eq!(v.header().kdf, kdf());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "file untouched");
+
+        assert!(v.change_kdf(PW, stronger).unwrap());
+        let reopened = UnlockedVault::open(&path, PW, 0).unwrap();
+        assert_eq!(reopened.header().kdf, stronger);
+        assert_eq!(reopened.vault().summaries()[0].title, "kept");
+        assert!(UnlockedVault::open_with_recovery_key(&path, &recovery, 0).is_ok());
+        assert!(matches!(
+            UnlockedVault::open_with_quick_unlock(&path, &secret, &wrap, 0),
+            Err(Error::QuickUnlockRejected)
+        ));
     }
 
     #[test]

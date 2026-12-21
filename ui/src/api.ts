@@ -16,6 +16,7 @@ import type {
   QuickUnlockStatus,
   Settings,
   Status,
+  UnlockCost,
   UpdateInfo,
   UpdateStatus,
 } from "./types";
@@ -81,6 +82,10 @@ export const api = {
     invoke<void>("unlock_with_recovery_key", { recoveryKey }),
   changeMasterPassword: (current: string | null, newPassword: string) =>
     invoke<void>("change_master_password", { current, newPassword }),
+  getUnlockCost: () => invoke<UnlockCost>("get_unlock_cost"),
+  /** Measures this computer, then re-keys the vault; takes a few seconds. */
+  setUnlockCost: (password: string, seconds: number) =>
+    invoke<UnlockCost>("set_unlock_cost", { password, seconds }),
 
   /** Rust reads and parses the file; returns only the preview. */
   importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),

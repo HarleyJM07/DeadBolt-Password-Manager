@@ -35,7 +35,7 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 
 **Protections**
 - The payload is encrypted with XChaCha20-Poly1305 under the VK. The whole header (KDF settings, key wraps) is authenticated as associated data, so any change to the file is detected and rejected; nothing is decrypted from a tampered file.
-- The VK is wrapped with a key derived from the master password by Argon2id (256 MiB, 3 passes, 4 lanes by default). Every password guess costs that much memory and time, and the work can't be shared across vaults (per-vault random salt).
+- The VK is wrapped with a key derived from the master password by Argon2id. New vaults are tuned to take about a second to unlock on the machine that creates them, and never use less than 256 MiB, 3 passes and 4 lanes; Settings can raise the cost further. Every password guess costs that much memory and time, and the work can't be shared across vaults (per-vault random salt).
 - The recovery-key wrap uses a 256-bit random key: not guessable.
 - The plaintext is padded to a multiple of 4 KiB before encryption, hiding the exact size of the vault.
 - Quick-unlock data is never in the vault file, so a copied file can only be opened with the master password or recovery key.
@@ -44,7 +44,8 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 
 **Residual risks**
 - **Offline guessing.** The file can be copied and attacked on fast hardware with no limit on attempts. Only the master password's strength and Argon2's cost stand in the way. Use a long passphrase; the built-in generator makes good ones.
-- **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key, if you replaced it). If you changed the password because the old one leaked, delete the backups too.
+- **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key, if you replaced it). If you changed the password because the old one leaked, delete the backups too. In the same way, raising the unlock time doesn't strengthen existing backups: they keep the Argon2 settings they were written with.
+- **Vaults from version 0.1.0** use the minimum Argon2 settings above until you change the unlock time in Settings.
 - **Exported backups** are protected only by the password chosen at export time, which may be weaker than the master password. The recovery key doesn't open them.
 
 ## 2. Other users on the same computer
@@ -118,6 +119,5 @@ Quick unlock trades some protection for convenience; it is off by default.
 
 - Locking key memory into RAM (`mlock` / `VirtualLock`).
 - A Windows counterpart to the Linux non-dumpable flag.
-- Per-machine Argon2 calibration and a setting to raise its cost.
 - Automated UI and end-to-end tests in CI.
 - Code-signed Windows installers.

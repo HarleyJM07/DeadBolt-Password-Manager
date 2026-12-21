@@ -42,6 +42,8 @@
     "allow-remove-recovery-key",
     "allow-unlock-with-recovery-key",
     "allow-change-master-password",
+    "allow-get-unlock-cost",
+    "allow-set-unlock-cost",
     "allow-import-preview",
     "allow-import-commit",
     "allow-import-cancel",

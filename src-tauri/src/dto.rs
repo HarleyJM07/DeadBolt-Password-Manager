@@ -465,6 +465,23 @@ impl From<&crate::state::AppConfig> for Settings {
     }
 }
 
+/// The open vault's Argon2 settings, for display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlockCost {
+    pub memory_mib: u32,
+    pub passes: u32,
+}
+
+impl From<&vault_core::crypto::KdfParams> for UnlockCost {
+    fn from(kdf: &vault_core::crypto::KdfParams) -> Self {
+        Self {
+            memory_mib: kdf.m_cost_kib() / 1024,
+            passes: kdf.t_cost(),
+        }
+    }
+}
+
 /// What the unlock screen and settings need to know about quick unlock.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

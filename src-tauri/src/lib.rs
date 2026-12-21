@@ -151,6 +151,8 @@ pub fn run() {
             commands::remove_recovery_key,
             commands::unlock_with_recovery_key,
             commands::change_master_password,
+            commands::get_unlock_cost,
+            commands::set_unlock_cost,
             commands::import_preview,
             commands::import_commit,
             commands::import_cancel,

@@ -89,7 +89,12 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
 - Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce, using a per-kind AAD label (`pwm/v1/wrap/password`, `…/recovery`, `…/quick-unlock`) so a wrap made for one kind can't be used as another.
 - The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
 - KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
-- **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header, so they can change later without a format change, with a floor of m = 64 MiB and t = 2. After v1: a calibration step at vault creation (targeting about 1 s of unlock time) and a Settings control to change them.
+- **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header, so they can change later without a format change, with a floor of m = 64 MiB and t = 2.
+- **Calibration:** creating a vault measures the machine and picks parameters that take about 1 s to unlock.
+  - It only raises the cost, never below the defaults, even where those take longer than the target: attackers don't use the user's machine, so a slow or busy one must not produce a weaker vault.
+  - Memory goes up first, to at most 512 MiB so that machines with less memory can still open the vault, and then passes. Parallelism stays at 4.
+  - Settings can re-key an existing vault for about 1, 2, 3 or 5 s ("Unlock time"). This needs the master password and turns quick unlock off, like a password change. Vaults created before this feature keep the defaults until then.
+  - Changing the master password and exporting a backup keep the vault's parameters, raised to the defaults if lower.
 - **Recovery key:** offered during onboarding and can be created, replaced or removed later in Settings. It is 256 bits of randomness shown as 56 Base32 characters in 14 groups of 4 (`XXXX-XXXX-…`), including a 24-bit checksum that catches typos, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2; the KEK is bound to the vault ID. Exact encoding and derivation: `docs/FORMAT.md`.
   - It is the one secret the webview receives without a reveal: it has to be shown to the user, once, right after it is created. The UI drops it when the user confirms they saved it.
   - A password change doesn't affect it; replacing it invalidates the old one.
@@ -202,7 +207,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (minimum score 3, or the user explicitly accepts a weak password). Next, offer a recovery key with a printable sheet, then offer quick unlock.
 2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons.
-3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, KDF parameters, backup count, update checks, and theme (light, dark or system).
+3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
 
 ## 9. Security Requirements (checklist)
@@ -224,7 +229,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend lint and tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
-- After v1: `mlock` of key memory, Argon2 calibration and KDF settings, frontend/e2e tests in CI, a Windows equivalent of the Linux non-dumpable flag.
+- After v1: `mlock` of key memory, frontend/e2e tests in CI, a Windows equivalent of the Linux non-dumpable flag.
 - Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.

@@ -181,6 +181,12 @@ export interface ImportSummary {
   };
 }
 
+/** The open vault's Argon2 settings. */
+export interface UnlockCost {
+  memoryMib: number;
+  passes: number;
+}
+
 export interface QuickUnlockStatus {
   /** What this machine offers, if anything. */
   available: KeystoreKind | null;

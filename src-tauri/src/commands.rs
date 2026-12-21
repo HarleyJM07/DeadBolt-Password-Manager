@@ -5,10 +5,12 @@
 //! on a blocking thread so the window stays responsive.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 use vault_core::crypto::{KdfParams, RecoveryKey};
+use vault_core::format::FormatError;
 use vault_core::import::{self, ImportSummary};
 use vault_core::model::EntrySummary;
 use vault_core::secret::SecretString;
@@ -17,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::dto::{
     EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus, Settings, Status,
-    VaultState, keystore_kind_name,
+    UnlockCost, VaultState, keystore_kind_name,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::quick_unlock;
@@ -30,6 +32,14 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| ApiError::Internal(format!("Background task failed: {e}")))?
+}
+
+/// Measure this computer to pick Argon2 settings (SPEC.md §4). Can take
+/// several seconds, so never call it with the state lock held.
+fn calibrate(target: Duration) -> ApiResult<KdfParams> {
+    Ok(KdfParams::calibrate(target)
+        .map_err(FormatError::from)
+        .map_err(vault_core::Error::from)?)
 }
 
 /// Purge Trash older than the retention period right after unlocking.
@@ -65,10 +75,11 @@ pub async fn create_vault(app: AppHandle, path: PathBuf, password: SecretString)
     let state = app.state::<AppState>();
     let backups = state.config().backup_count;
     let session = blocking(move || {
+        let kdf = calibrate(KdfParams::DEFAULT_TARGET)?;
         Ok(UnlockedVault::create(
             path,
             password.expose(),
-            KdfParams::default(),
+            kdf,
             backups,
         )?)
     })
@@ -488,7 +499,8 @@ pub async fn change_master_password(
             if let Some(current) = current.filter(|_| need_current) {
                 s.check_password(current.expose())?;
             }
-            s.change_password(new_password.expose(), KdfParams::default())?;
+            let kdf = s.header().kdf.at_least_default();
+            s.change_password(new_password.expose(), kdf)?;
             Ok(quick_unlock::vault_id(s.header()))
         })
     })
@@ -496,6 +508,54 @@ pub async fn change_master_password(
     state.password_changed(&vault_id);
     let _ = platform::keystore::delete(&vault_id).await;
     Ok(())
+}
+
+/// How much work each master-password guess takes for the open vault.
+#[tauri::command]
+pub fn get_unlock_cost(state: State<'_, AppState>) -> ApiResult<UnlockCost> {
+    state.with_session(|s| Ok(UnlockCost::from(&s.header().kdf)))
+}
+
+/// Unlock times the user can ask for, in seconds.
+const UNLOCK_SECONDS: std::ops::RangeInclusive<u64> = 1..=5;
+
+/// Re-key the vault so unlocking takes about `seconds` on this computer.
+/// Needs the master password. If the cost changed, quick unlock is turned
+/// off (it is bound to the old password wrap).
+#[tauri::command]
+pub async fn set_unlock_cost(
+    app: AppHandle,
+    password: SecretString,
+    seconds: u64,
+) -> ApiResult<UnlockCost> {
+    if !UNLOCK_SECONDS.contains(&seconds) {
+        return Err(ApiError::Invalid(format!(
+            "The unlock time must be {}–{} seconds.",
+            UNLOCK_SECONDS.start(),
+            UNLOCK_SECONDS.end()
+        )));
+    }
+    let state = app.state::<AppState>();
+    if !state.is_unlocked() {
+        return Err(ApiError::Locked);
+    }
+    let handle = app.clone();
+    let (cost, changed_vault) = blocking(move || {
+        let kdf = calibrate(Duration::from_secs(seconds))?;
+        // Checks the password and re-keys under one lock, so the password
+        // can't change in between.
+        handle.state::<AppState>().with_session(|s| {
+            let changed = s.change_kdf(password.expose(), kdf)?;
+            let id = changed.then(|| quick_unlock::vault_id(s.header()));
+            Ok((UnlockCost::from(&s.header().kdf), id))
+        })
+    })
+    .await?;
+    if let Some(vault_id) = changed_vault {
+        state.password_changed(&vault_id);
+        let _ = platform::keystore::delete(&vault_id).await;
+    }
+    Ok(cost)
 }
 
 // ---- import (SPEC.md §8) ----------------------------------------------------------
@@ -559,8 +619,10 @@ pub async fn export_backup(app: AppHandle, path: PathBuf, password: SecretString
         )));
     }
     // A snapshot, so the state lock isn't held during the KDF runs.
-    let (vault, open_path) =
-        state.with_session(|s| Ok((s.vault().clone(), s.path().to_path_buf())))?;
+    let (vault, open_path, kdf) = state.with_session(|s| {
+        let kdf = s.header().kdf.at_least_default();
+        Ok((s.vault().clone(), s.path().to_path_buf(), kdf))
+    })?;
     if same_file(&path, &open_path) {
         return Err(ApiError::Invalid(
             "Choose a different file: that's the vault you have open.".into(),
@@ -571,7 +633,7 @@ pub async fn export_backup(app: AppHandle, path: PathBuf, password: SecretString
             &vault,
             &path,
             password.expose(),
-            KdfParams::default(),
+            kdf,
             true,
         )?)
     })
