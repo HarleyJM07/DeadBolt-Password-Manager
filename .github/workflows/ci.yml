@@ -92,6 +92,21 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo install tauri-driver --version 2.2.0 --locked
+      # The driver must match the WebView2 runtime the app uses, or starting a
+      # session can hang. The runner's own driver matches Edge instead.
+      - name: Edge driver for the installed WebView2
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key).pv
+          $bundled = & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version
+          Write-Output "::notice title=WebView2::Runtime $version; the runner's own driver: $bundled"
+          $dir = "$env:RUNNER_TEMP\edgedriver"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir
+          "NATIVE_DRIVER=$dir\msedgedriver.exe" >> $env:GITHUB_ENV
       - run: npm ci
       - run: npx tauri build --debug --no-bundle --ci
       - if: runner.os == 'Linux'

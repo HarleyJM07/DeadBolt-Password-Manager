@@ -14,6 +14,8 @@ const PORT = 4544;
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 /** Generous: unlocking runs Argon2, and CI machines are slow. */
 const TIMEOUT_MS = 30_000;
+/** Longer than the Edge driver's own 60 s limit, so its error gets through. */
+const REQUEST_TIMEOUT_MS = 120_000;
 
 /** Everything the app stores, kept away from the user's own data. */
 export class Profile {
@@ -67,7 +69,9 @@ export class App {
   static async start(profile: Profile): Promise<App> {
     if (!existsSync(APP)) throw new Error(`${APP} not found: run "npx tauri build --debug --no-bundle" first`);
     const args = ["--port", String(PORT), "--native-port", String(PORT + 1)];
-    if (process.env.EDGEWEBDRIVER) args.push("--native-driver", join(process.env.EDGEWEBDRIVER, "msedgedriver.exe"));
+    // Otherwise found on the PATH. Not GitHub's EDGEWEBDRIVER: that is set on
+    // Linux too, and matches Edge rather than the WebView2 runtime.
+    if (process.env.NATIVE_DRIVER) args.push("--native-driver", process.env.NATIVE_DRIVER);
     // A private D-Bus session, so the app can't reach the user's keyring.
     const [cmd, ...rest] = WINDOWS ? ["tauri-driver", ...args] : ["dbus-run-session", "--", "tauri-driver", ...args];
     const log = openSync(profile.logFile, "a");
@@ -189,7 +193,7 @@ async function request(method: string, path: string, body?: object): Promise<unk
     method,
     body: body && JSON.stringify(body),
     headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(TIMEOUT_MS * 2),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const { value } = (await response.json()) as { value: unknown };
   if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
