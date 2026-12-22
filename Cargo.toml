@@ -4,7 +4,7 @@ members = ["crates/vault-core", "crates/platform", "src-tauri"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # Tauri 2 and current RustCrypto releases need this; CI uses latest stable.
 rust-version = "1.94"
