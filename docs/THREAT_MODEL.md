@@ -75,7 +75,7 @@ The update check is the only network connection DeadBolt makes. It can be turned
 - **Freeze.** The update manifest itself isn't signed, so an attacker who controls the response can hide updates from you. They can't make you install anything unsigned.
 - **Compromise of the update key or the maintainer's GitHub account** would allow a malicious signed update. The environment approval narrows this to someone who can also approve releases.
 - **`.deb` installs** don't update themselves; they show that an update exists and leave installing to you.
-- **Windows installers are unsigned** for now, so Windows SmartScreen will warn, and you can't verify the publisher through Windows. Verify downloads with `SHA256SUMS.txt` from the release page.
+- **Windows installers are not code-signed**, so Windows SmartScreen will warn, and you can't verify the publisher through Windows. Verify downloads with `SHA256SUMS.txt` from the release page.
 
 ## 4. Hostile files
 
@@ -115,7 +115,3 @@ Quick unlock trades some protection for convenience; it is off by default.
 - **Linux**: the secret is stored in the Secret Service (GNOME Keyring / KWallet), which is protected by your login session, not by biometrics. Any program running as you can read that secret and, with `quick-unlock.json`, open the vault without the master password. The "password first after each start" rule is enforced by DeadBolt, not by cryptography, so it doesn't bind such a program. Don't enable quick unlock if you are worried about software running under your account.
 - **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN.
 - Neither the keystore secret nor `quick-unlock.json` is useful alone, and neither is ever part of the vault file or its backups.
-
-## Known gaps, planned after v1
-
-- Code-signed Windows installers.

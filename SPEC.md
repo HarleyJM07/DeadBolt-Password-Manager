@@ -27,7 +27,7 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 | Platforms | Windows 10/11 (x64), Linux (x64) |
 | Name | **DeadBolt**. App ID `io.github.harleyjm07.deadbolt`: it names the config and data folders and the quick-unlock keystore entries, so it must never change. The vault format keeps its internal `PWMVAULT` magic, `pwm/v1/…` labels and `.vault` extension. |
 | Packages | Windows: MSI. Linux: AppImage + .deb (package `dead-bolt`, since Tauri kebab-cases the product name and can't override it). The MSI keeps a fixed WiX upgrade code so new versions replace old ones. |
-| Code signing | Unsigned at first (SmartScreen will warn until the installer builds reputation). The release workflow has a signing step that turns on once a certificate or Azure Trusted Signing is set up; no code changes needed. |
+| Code signing | Windows installers are not code-signed, so SmartScreen warns. The release workflow has an optional signing step (`WINDOWS_SIGN_COMMAND`), off unless that variable is set. |
 | Releases | GitHub Releases, built by CI (`.github/workflows/release.yml`) from a `vX.Y.Z` tag. The build jobs run in the `release` environment, which holds the update-signing key behind required-reviewer approval and a `v*` tag rule, and they use no caches. Actions are pinned to commit SHAs. The workflow creates a **draft**; users get the update only once it is published. Assets: `.deb`, AppImage, MSI, their `.sig` files, `latest.json` and `SHA256SUMS.txt`. Linux packages are built on Ubuntu 22.04 for older-glibc compatibility. |
 | Updates | Tauri updater plugin. The app checks on startup, at most once per 24 h (a manual "Check now" is always available), and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key; its public key is in `tauri.conf.json`. Details below the table. |
 | Network | The updater check is the **only** network call the app ever makes. |
@@ -232,7 +232,6 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
-- Which Windows code signing to adopt later (Azure Trusted Signing, OV or EV certificate); v1 ships unsigned.
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
 - Localization: English only for v1?

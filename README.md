@@ -15,7 +15,7 @@ Download from the [latest release](https://github.com/HarleyJM07/DeadBolt-Passwo
 
 | System | File | Notes |
 |---|---|---|
-| Windows 10/11 (x64) | `DeadBolt_<version>_x64_en-US.msi` | Not yet code-signed: Windows SmartScreen will warn. Choose "More info" → "Run anyway" after verifying the checksum. Updates itself. |
+| Windows 10/11 (x64) | `DeadBolt_<version>_x64_en-US.msi` | Not code-signed: Windows SmartScreen will warn. Choose "More info" → "Run anyway" after verifying the checksum. Updates itself. |
 | Debian, Ubuntu and derivatives (x64) | `DeadBolt_<version>_amd64.deb` | `sudo apt install ./DeadBolt_<version>_amd64.deb`. The package is called `dead-bolt`. DeadBolt tells you about new versions; install them the same way. |
 | Other Linux (x64) | `DeadBolt_<version>_amd64.AppImage` | `chmod +x` it and run it. Updates itself. |
 
