@@ -3,6 +3,7 @@
 //! [`watch`] reports when the user's session locks or the machine is about
 //! to sleep, so the app can lock the vault first.
 
+mod handles;
 mod harden;
 pub mod keystore;
 #[cfg(target_os = "linux")]
@@ -11,6 +12,7 @@ mod locked;
 #[cfg(windows)]
 mod windows;
 
+pub use handles::keep_files_from_children;
 pub use harden::harden_process;
 pub use locked::LockedBytes;
 

@@ -152,6 +152,9 @@ pub async fn install(app: &AppHandle) -> ApiResult<()> {
     result.map_err(failed)?;
     // On Windows the installer has already closed the app by now.
     app.state::<AppState>().lock();
+    // Best effort: otherwise the old AppImage's helper process stays around
+    // until the new version closes.
+    let _ = platform::keep_files_from_children();
     app.restart()
 }
 

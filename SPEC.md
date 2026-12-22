@@ -37,7 +37,7 @@ Update details:
 - The manifest is `latest.json` on the latest GitHub release. The request is a fixed URL with the plugin's own user agent (no app version, no identifiers); GitHub sees the IP address.
 - The check, download and install run in Rust. The webview has no updater-plugin permissions, only the app's `update_status`, `check_for_updates` and `install_update` commands.
 - Every package is verified against the update public key before install. `requireSignedVersion` is on: the signature's signed comment must name the version the manifest announces, so a tampered manifest can't pass off an older signed release as new. Only newer versions are offered (no downgrades).
-- AppImage and MSI (passive mode) update in place: the vault locks and the app restarts. `.deb` installs only announce the update, because the package manager owns those files and the plugin's fallback would ask for the user's sudo password itself.
+- AppImage and MSI (passive mode) update in place: the vault locks and the app restarts, without passing on its open files (an inherited AppImage handle would keep the old image mounted). `.deb` installs only announce the update, because the package manager owns those files and the plugin's fallback would ask for the user's sudo password itself.
 - Release builds set `bundle.createUpdaterArtifacts` from CI with the signing key in secrets; it is off in the checked-in config so local builds don't need the key.
 
 ## 3. Architecture
