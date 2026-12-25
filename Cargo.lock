@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "deadbolt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "platform",
@@ -2612,7 +2612,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -4353,7 +4353,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
