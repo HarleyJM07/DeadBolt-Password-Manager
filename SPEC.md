@@ -124,6 +124,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - Linux: there is no standard biometric API, so this stores 32 random bytes in the Secret Service (GNOME Keyring / KWallet). The UI must say plainly that this is protected by the OS login session, not by biometrics.
      - It talks to the Secret Service directly over the zbus already used for logind, not through the `keyring` crate, which would add a second D-Bus stack (zbus 5) and a Diffie-Hellman/AES stack.
      - It uses the `plain` transfer algorithm. The Secret Service has no per-app access control, so any process of the user can read the item anyway; encrypting the transfer wouldn't keep it from them.
+     - A service that doesn't start and answer within 10 seconds counts as unavailable; D-Bus alone would wait two minutes.
    - The secret only yields a KEK (HKDF, bound to the vault ID and the current password wrap; see `docs/FORMAT.md`). That KEK unwraps a copy of the VK kept in `quick-unlock.json` in local, non-roaming app data. Neither half works alone.
    - The master password is required for the first unlock after each app start; quick unlock then works for that vault until the app exits.
    - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.

@@ -28,7 +28,7 @@ before(async () => {
 });
 after(async () => {
   await app?.stop();
-  profile?.remove();
+  await profile?.remove();
 });
 
 function step(name: string, run: () => Promise<void>) {

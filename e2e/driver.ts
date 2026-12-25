@@ -41,10 +41,24 @@ export class Profile {
       this.config = join(process.env.APPDATA!, APP_ID);
     } else {
       this.config = join(this.env.XDG_CONFIG_HOME!, APP_ID);
+      this.isolateRuntimeDir();
     }
     // No update check: the tests must not depend on the network.
     mkdirSync(this.config, { recursive: true });
     writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false }));
+  }
+
+  /**
+   * A keyring started for the tests looks in the runtime folder, finds the
+   * user's own and quits, so give it an empty one. The Wayland socket lives
+   * there too: point to it by its full path.
+   */
+  private isolateRuntimeDir() {
+    const { XDG_RUNTIME_DIR: real, WAYLAND_DISPLAY: display } = process.env;
+    if (real && display) this.env.WAYLAND_DISPLAY = resolve(real, display);
+    this.env.XDG_RUNTIME_DIR = join(this.dir, "run");
+    mkdirSync(this.env.XDG_RUNTIME_DIR, { mode: 0o700 });
+    delete this.env.GNOME_KEYRING_CONTROL;
   }
 
   get logFile() {
@@ -56,8 +70,17 @@ export class Profile {
     return existsSync(this.logFile) ? readFileSync(this.logFile, "utf8").slice(-3000) : "(no driver output)";
   }
 
-  remove() {
-    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  async remove() {
+    for (let left = 25; ; left--) {
+      try {
+        return rmSync(this.dir, { recursive: true, force: true });
+      } catch (e) {
+        // Files stay busy for a moment after the app stops, and so does the
+        // desktop portal's mount in the runtime folder.
+        if (left === 0) throw e;
+        await sleep(200);
+      }
+    }
   }
 }
 

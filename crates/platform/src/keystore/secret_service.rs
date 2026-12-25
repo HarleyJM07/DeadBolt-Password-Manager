@@ -10,6 +10,7 @@
 //! copy of the secret is zeroized.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use zbus::message::Type;
@@ -28,6 +29,11 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// Identifies our items. Placeholder app ID, like the rest (SPEC.md §12).
 const SCHEMA: &str = "io.github.harleyjm07.deadbolt.QuickUnlock";
 const SECRET_LEN: usize = 32;
+
+/// How long the service gets to start and answer. D-Bus itself waits two
+/// minutes for one that fails to start, and changing the password waits
+/// for us. Only covers connecting: later calls may wait for the user.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `(session, parameters, value, content_type)`.
 type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
@@ -92,6 +98,18 @@ fn attributes(vault_id: &str) -> HashMap<&str, &str> {
     HashMap::from([("xdg:schema", SCHEMA), ("vault-id", vault_id)])
 }
 
+async fn within_timeout<T>(
+    connecting: impl Future<Output = Result<T, KeystoreError>>,
+) -> Result<T, KeystoreError> {
+    tokio::time::timeout(CONNECT_TIMEOUT, connecting)
+        .await
+        .unwrap_or_else(|_| {
+            Err(KeystoreError::Unavailable(
+                "The Secret Service (GNOME Keyring, KWallet) isn't responding.".into(),
+            ))
+        })
+}
+
 struct Client {
     conn: Connection,
     session: OwnedObjectPath,
@@ -99,7 +117,10 @@ struct Client {
 
 impl Client {
     async fn connect() -> Result<Self, KeystoreError> {
-        let conn = Connection::session().await?;
+        within_timeout(async { Self::open_session(Connection::session().await?).await }).await
+    }
+
+    async fn open_session(conn: Connection) -> Result<Self, KeystoreError> {
         let reply = conn
             .call_method(
                 Some(SECRETS),
@@ -242,5 +263,30 @@ impl Client {
             self.prompt(prompt).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A service that accepts the call but never answers. The clock is
+    /// paused, so the test doesn't really wait.
+    #[tokio::test]
+    async fn gives_up_on_a_silent_service() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let guid = zbus::Guid::from_static_str("0123456789abcdef0123456789abcdef").unwrap();
+        let (client, _silent) = tokio::try_join!(
+            zbus::connection::Builder::unix_stream(ours).p2p().build(),
+            zbus::connection::Builder::unix_stream(theirs)
+                .server(guid)
+                .p2p()
+                .build(),
+        )
+        .unwrap();
+
+        tokio::time::pause();
+        let result = within_timeout(Client::open_session(client)).await;
+        assert!(matches!(result, Err(KeystoreError::Unavailable(_))));
     }
 }
