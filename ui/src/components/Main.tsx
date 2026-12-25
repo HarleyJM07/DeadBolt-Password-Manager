@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, errorMessage, isApiError } from "../api";
 import type { EntrySummary, EntryType, Folder } from "../types";
 import EntryDetail from "./EntryDetail";
@@ -117,9 +118,23 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
 
   /** The open entry is gone: clear the pane and leave the keyboard at the list. */
   const closePane = () => {
-    setPane({ mode: "none" });
+    // In a small window the list is hidden until this renders.
+    flushSync(() => setPane({ mode: "none" }));
     list.current?.focus();
   };
+
+  /** Back from the pane to the list, on the item that was open. */
+  const back = () => {
+    closePane();
+    list.current?.querySelector<HTMLElement>('[role="option"][tabindex="0"]')?.focus();
+  };
+
+  // In a small window, opening something hides the list that had the focus.
+  const isOpen = pane.mode !== "none";
+  useEffect(() => {
+    if (!isOpen || getComputedStyle(list.current!).display !== "none") return;
+    if (!content.current!.contains(document.activeElement)) content.current!.focus();
+  }, [isOpen]);
 
   const run = async (action: () => Promise<unknown>) => {
     try {
@@ -152,7 +167,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               : "Trash";
 
   return (
-    <div className="main">
+    <div className={`main ${isOpen ? "open" : ""}`}>
       <h1 className="visually-hidden">DeadBolt</h1>
       <p className="visually-hidden" role="status">
         {announcement}
@@ -185,7 +200,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               run(async () => {
                 await api.deleteFolder(id);
                 select({ kind: "all" });
-                list.current?.focus();
+                closePane();
                 setAnnouncement("Folder deleted");
               })
             }
@@ -285,6 +300,12 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               Dismiss
             </button>
           </div>
+        )}
+        {/* Only shown in small windows. The editor has Cancel instead. */}
+        {(pane.mode === "view" || pane.mode === "settings") && (
+          <button className="link back" onClick={back}>
+            ← Back to list
+          </button>
         )}
         {pane.mode === "view" && (
           <EntryDetail

@@ -208,7 +208,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ## 8. UX Flows
 
 1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (minimum score 3, or the user explicitly accepts a weak password). Next, offer a recovery key with a printable sheet, then offer quick unlock.
-2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons. The list is one Tab stop: arrow keys move through it and Enter opens an entry.
+2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons. The list is one Tab stop: arrow keys move through it and Enter opens an entry. In a small window, or with large system text, the list and the open entry take turns, with a Back button; below 480 CSS pixels everything is one column.
 3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
 

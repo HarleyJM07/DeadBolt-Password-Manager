@@ -174,6 +174,7 @@ test("entries can be reached, opened and left with the keyboard", async () => {
   await screen.findByRole("heading", { name: "Mail" });
   expect(focused().getAttribute("aria-selected")).toBe("true");
   // One Tab from the list to the open entry, not through the other items.
+  await user.tab(); // Back, which styles.css hides in wide windows
   await user.tab();
   expect(focused()).toBe(screen.getByRole("button", { name: "Add to favorites" }));
 
@@ -185,6 +186,14 @@ test("entries can be reached, opened and left with the keyboard", async () => {
   await user.click(screen.getByRole("button", { name: "Move to trash" }));
   await screen.findByText("Moved to trash");
   expect(focused()).toBe(screen.getByRole("region", { name: "All items" }));
+});
+
+test("Back returns to the item that was open", async () => {
+  const { user } = await showList();
+  await user.click(screen.getByRole("option", { name: /Mail/ }));
+  await user.click(await screen.findByRole("button", { name: "← Back to list" }));
+  expect(screen.queryByRole("heading", { name: "Mail" })).toBeNull();
+  expect(focused().textContent).toContain("Mail");
 });
 
 test("deleting for good asks first, and Enter twice doesn't confirm", async () => {
