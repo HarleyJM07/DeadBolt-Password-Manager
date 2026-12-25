@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, isApiError } from "../api";
 import type { EntrySummary, EntryType, Folder } from "../types";
 import EntryDetail from "./EntryDetail";
 import EntryEditor from "./EntryEditor";
+import EntryList from "./EntryList";
 import { FolderSidebar, descendantsOf } from "./Folders";
 import { Icon, TYPE_ICON } from "./Icon";
 import Settings from "./Settings";
 import { useAvailableUpdate } from "./Updates";
+import { ConfirmButton } from "./a11y";
 
 export type Filter =
   | { kind: "all" }
@@ -16,12 +18,13 @@ export type Filter =
   | { kind: "tag"; tag: string }
   | { kind: "trash" };
 
+/** `focus` moves the keyboard to the pane, when what had it is going away. */
 type Pane =
   | { mode: "none" }
-  | { mode: "view"; id: string }
+  | { mode: "view"; id: string; focus?: boolean }
   | { mode: "edit"; id: string }
   | { mode: "new" }
-  | { mode: "settings" };
+  | { mode: "settings"; focus?: boolean };
 
 /** Activity is reported at most this often; auto-lock is in minutes. */
 const ACTIVITY_REPORT_MS = 20_000;
@@ -41,6 +44,12 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
   // Bumped after every change so lists and the open entry reload.
   const [version, setVersion] = useState(0);
   const changed = useCallback(() => setVersion((v) => v + 1), []);
+  // Read out by screen readers after an action whose result is only visual.
+  const [announcement, setAnnouncement] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const content = useRef<HTMLElement>(null);
+  useEffect(() => search.current?.focus(), []);
 
   const report = useCallback(
     (e: unknown) => {
@@ -106,9 +115,16 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
     setPane({ mode: "none" });
   };
 
+  /** The open entry is gone: clear the pane and leave the keyboard at the list. */
+  const closePane = () => {
+    setPane({ mode: "none" });
+    list.current?.focus();
+  };
+
   const run = async (action: () => Promise<unknown>) => {
     try {
       setError(null);
+      setAnnouncement("");
       await action();
       changed();
     } catch (e) {
@@ -122,10 +138,27 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
       setError(null);
     });
 
+  const listName =
+    filter.kind === "all"
+      ? "All items"
+      : filter.kind === "favorites"
+        ? "Favorites"
+        : filter.kind === "type"
+          ? TYPE_LABELS[filter.type]
+          : filter.kind === "folder"
+            ? `Folder ${folders.find((f) => f.id === filter.id)?.name ?? ""}`
+            : filter.kind === "tag"
+              ? `Tag ${filter.tag}`
+              : "Trash";
+
   return (
     <div className="main">
+      <h1 className="visually-hidden">DeadBolt</h1>
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
       <aside className="sidebar">
-        <nav>
+        <nav aria-label="Vault">
           <SidebarItem active={filter.kind === "all"} onClick={() => select({ kind: "all" })}>
             <Icon name="all" /> All items
           </SidebarItem>
@@ -152,6 +185,8 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               run(async () => {
                 await api.deleteFolder(id);
                 select({ kind: "all" });
+                list.current?.focus();
+                setAnnouncement("Folder deleted");
               })
             }
           />
@@ -167,49 +202,50 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             </SidebarItem>
           ))}
 
-          <h3 />
+          <div className="nav-gap" />
           <SidebarItem active={isTrash} onClick={() => select({ kind: "trash" })}>
             <Icon name="trash" /> Trash
           </SidebarItem>
         </nav>
         {update && pane.mode !== "settings" && (
-          <button className="update-notice" id="update-notice" onClick={() => setPane({ mode: "settings" })}>
+          <button className="update-notice" id="update-notice" onClick={() => setPane({ mode: "settings", focus: true })}>
             DeadBolt {update.version} is available
           </button>
         )}
-        <button
-          className={`sidebar-item ${pane.mode === "settings" ? "active" : ""}`}
-          onClick={() => setPane({ mode: "settings" })}
-        >
+        <SidebarItem active={pane.mode === "settings"} onClick={() => setPane({ mode: "settings" })}>
           <Icon name="settings" /> Settings
-        </button>
+        </SidebarItem>
         <button className="lock-button" onClick={onLock}>
           <Icon name="lock" /> Lock
         </button>
       </aside>
 
-      <section className="list">
-        <div className="list-header">
+      <section className="list" ref={list} tabIndex={-1} aria-label={listName}>
+        <div className={`list-header ${isTrash ? "trash" : ""}`}>
           {isTrash ? (
             <>
               <strong>Trash</strong>
               <span className="muted small">Deleted after 30 days</span>
-              <button
+              <ConfirmButton
+                label="Empty trash"
+                question={`Delete ${entries.length === 1 ? "1 item" : `${entries.length} items`} forever?`}
+                confirmLabel="Delete all"
                 disabled={entries.length === 0}
-                onClick={() =>
+                onConfirm={() =>
                   run(async () => {
                     await api.emptyTrash();
-                    setPane({ mode: "none" });
+                    closePane();
+                    setAnnouncement("Trash emptied");
                   })
                 }
-              >
-                Empty trash
-              </button>
+              />
             </>
           ) : (
             <>
               <input
+                ref={search}
                 type="search"
+                aria-label="Search"
                 placeholder="Search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -220,57 +256,49 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             </>
           )}
         </div>
-        <ul>
-          {visible.map((e) => (
-            <li
-              key={e.id}
-              className={(pane.mode === "view" || pane.mode === "edit") && pane.id === e.id ? "selected" : ""}
-              onClick={() => setPane({ mode: "view", id: e.id })}
-            >
-              <span className="type-icon">
-                <Icon name={TYPE_ICON[e.entryType]} />
-              </span>
-              <span className="text">
-                <span className="title">
-                  {e.title || <em className="muted">Untitled</em>}
-                  {e.favorite && (
-                    <span className="fav">
-                      <Icon name="star" filled title="Favorite" />
-                    </span>
-                  )}
-                </span>
-                <span className="subtitle muted">{e.subtitle || e.urlHost}</span>
-              </span>
-            </li>
-          ))}
-          {visible.length === 0 && <li className="empty muted">Nothing here.</li>}
-        </ul>
+        <p className="visually-hidden" role="status">
+          {query && !isTrash && `${visible.length} ${visible.length === 1 ? "item" : "items"} found`}
+        </p>
+        <EntryList
+          entries={visible}
+          selected={pane.mode === "view" || pane.mode === "edit" ? pane.id : null}
+          onOpen={(id) => setPane({ mode: "view", id })}
+        />
       </section>
 
-      <section className="pane">
+      <main className="pane" ref={content} tabIndex={-1}>
         {error && (
-          <div className="banner error">
+          <div className="banner error" role="alert">
             <span>{error.message}</span>
             {error.changedOnDisk && (
               <button onClick={overwrite} title="Replace the file on disk with what this window has">
                 Overwrite file
               </button>
             )}
-            <button className="link" onClick={() => setError(null)}>
+            <button
+              className="link"
+              onClick={() => {
+                setError(null);
+                content.current?.focus();
+              }}
+            >
               Dismiss
             </button>
           </div>
         )}
         {pane.mode === "view" && (
           <EntryDetail
-            key={`${pane.id}:${version}`}
+            key={pane.id}
             id={pane.id}
+            version={version}
+            focusOnOpen={pane.focus}
             folders={folders}
             onEdit={() => setPane({ mode: "edit", id: pane.id })}
-            onAction={(action, closes) =>
+            onAction={(action, { closes = false, done = "" } = {}) =>
               run(async () => {
                 await action();
-                if (closes) setPane({ mode: "none" });
+                if (closes) closePane();
+                setAnnouncement(done);
               })
             }
             onError={report}
@@ -284,15 +312,18 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
             defaultFolderId={filter.kind === "folder" ? filter.id : null}
             onSaved={(id) => {
               changed();
-              setPane({ mode: "view", id });
+              setPane({ mode: "view", id, focus: true });
+              setAnnouncement("Saved");
             }}
-            onCancel={() => setPane(pane.mode === "edit" ? { mode: "view", id: pane.id } : { mode: "none" })}
+            onCancel={() =>
+              pane.mode === "edit" ? setPane({ mode: "view", id: pane.id, focus: true }) : closePane()
+            }
             onError={report}
           />
         )}
-        {pane.mode === "settings" && <Settings onError={report} onImported={changed} />}
+        {pane.mode === "settings" && <Settings focusOnOpen={pane.focus} onError={report} onImported={changed} />}
         {pane.mode === "none" && <div className="center-screen muted">Select an item</div>}
-      </section>
+      </main>
     </div>
   );
 }
@@ -307,7 +338,7 @@ function SidebarItem({
   children: React.ReactNode;
 }) {
   return (
-    <button className={`sidebar-item ${active ? "active" : ""}`} onClick={onClick}>
+    <button className={`sidebar-item ${active ? "active" : ""}`} aria-current={active || undefined} onClick={onClick}>
       {children}
     </button>
   );

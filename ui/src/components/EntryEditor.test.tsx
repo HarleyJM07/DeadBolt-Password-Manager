@@ -5,7 +5,7 @@ import EntryEditor from "./EntryEditor";
 import type { EntryInput, EntryView } from "../types";
 import { loginView, mockBackend } from "../test/backend";
 
-/** The form row with this label (rows aren't tied to inputs by `for`). */
+/** The form row with this label. */
 const row = (label: string) => within(screen.getByText(label, { selector: "label" }).closest<HTMLElement>(".form-row")!);
 
 async function edit(view: EntryView | null, handlers: Record<string, unknown> = {}) {
@@ -59,9 +59,9 @@ test("secrets that weren't touched are sent as null, which keeps them", async ()
 test("Clear erases a stored secret, and Keep saved value undoes that", async () => {
   const { save } = await edit(stored);
   const user = userEvent.setup();
-  await user.click(row("Password").getByRole("button", { name: "Clear" }));
+  await user.click(row("Password").getByRole("button", { name: "Clear Password" }));
   expect(row("Password").getByText(/Will be cleared/)).toBeTruthy();
-  await user.click(row("Notes").getByRole("button", { name: "Clear" }));
+  await user.click(row("Notes").getByRole("button", { name: "Clear Notes" }));
   await user.click(row("Notes").getByRole("button", { name: "Keep saved value" }));
   const input = await save();
   expect(input.kind).toMatchObject({ login: { password: "" } });
@@ -97,4 +97,15 @@ test("a generated password is used only after Use this", async () => {
   await screen.findByText("Very strong · 128 bits");
   await user.click(screen.getByRole("button", { name: "Use this" }));
   expect((await save()).kind).toMatchObject({ login: { password: "gen-pw" } });
+});
+
+test.each(["login", "card", "identity"])("every input of a %s has a name for screen readers", async (type) => {
+  await edit(null);
+  const user = userEvent.setup();
+  await user.selectOptions(screen.getByLabelText("Type"), type);
+  await user.click(screen.getByRole("button", { name: "+ Add field" }));
+  await user.click(screen.getByLabelText("Hidden"));
+  const inputs = [...document.querySelectorAll<HTMLInputElement>("input, select, textarea")];
+  const unnamed = inputs.filter((i) => !i.getAttribute("aria-label") && ![...i.labels!].some((l) => l.textContent));
+  expect(unnamed.map((i) => i.outerHTML)).toEqual([]);
 });

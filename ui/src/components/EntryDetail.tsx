@@ -2,32 +2,47 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EntryView, FieldRef, Folder } from "../types";
 import { Icon } from "./Icon";
+import { ConfirmButton } from "./a11y";
 
 /** Revealed values hide themselves after this long. */
 const REVEAL_SECONDS = 30;
 
 export default function EntryDetail({
   id,
+  version,
+  focusOnOpen = false,
   folders,
   onEdit,
   onAction,
   onError,
 }: {
   id: string;
+  /** Changes when the entry should be loaded again. */
+  version: number;
+  focusOnOpen?: boolean;
   folders: Folder[];
   onEdit: () => void;
-  /** Run a change; `closes` clears the pane afterwards. */
-  onAction: (action: () => Promise<unknown>, closes: boolean) => void;
+  /** Run a change; `closes` clears the pane afterwards, `done` is announced. */
+  onAction: (action: () => Promise<unknown>, after?: { closes?: boolean; done?: string }) => void;
   onError: (e: unknown) => void;
 }) {
   const [entry, setEntry] = useState<EntryView | null>(null);
 
   useEffect(() => {
     api.getEntry(id).then(setEntry).catch(onError);
-  }, [id, onError]);
+  }, [id, version, onError]);
+
+  // Restoring replaces the buttons, so the heading takes the focus then too.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const trashed = entry && entry.deletedAt !== null;
+  const wasTrashed = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (trashed === null) return;
+    if (wasTrashed.current === null ? focusOnOpen : wasTrashed.current !== trashed) heading.current?.focus();
+    wasTrashed.current = trashed;
+  }, [trashed, focusOnOpen]);
 
   if (!entry) return null;
-  const trashed = entry.deletedAt !== null;
   const folder = folders.find((f) => f.id === entry.folderId);
   const { login, card, identity } = entry;
   const secret = (label: string, field: FieldRef, has: boolean, key: string = label) =>
@@ -36,25 +51,35 @@ export default function EntryDetail({
   return (
     <article className="detail">
       <header>
-        <h2>{entry.title || <em className="muted">Untitled</em>}</h2>
+        <h2 ref={heading} tabIndex={-1}>
+          {entry.title || <em className="muted">Untitled</em>}
+        </h2>
         <div className="row">
           {trashed ? (
             <>
-              <button onClick={() => onAction(() => api.restoreEntry(entry.id), false)}>Restore</button>
-              <button className="danger" onClick={() => onAction(() => api.deleteEntry(entry.id), true)}>
-                Delete forever
-              </button>
+              <button onClick={() => onAction(() => api.restoreEntry(entry.id), { done: "Restored" })}>Restore</button>
+              <ConfirmButton
+                label="Delete forever"
+                question="This can't be undone."
+                confirmLabel="Delete"
+                className="danger"
+                onConfirm={() => onAction(() => api.deleteEntry(entry.id), { closes: true, done: "Deleted" })}
+              />
             </>
           ) : (
             <>
               <button
+                aria-label={entry.favorite ? "Remove from favorites" : "Add to favorites"}
                 title={entry.favorite ? "Remove from favorites" : "Add to favorites"}
-                onClick={() => onAction(() => api.setFavorite(entry.id, !entry.favorite), false)}
+                onClick={() => onAction(() => api.setFavorite(entry.id, !entry.favorite))}
               >
                 <Icon name="star" filled={entry.favorite} />
               </button>
               <button onClick={onEdit}>Edit</button>
-              <button className="danger" onClick={() => onAction(() => api.trashEntry(entry.id), true)}>
+              <button
+                className="danger"
+                onClick={() => onAction(() => api.trashEntry(entry.id), { closes: true, done: "Moved to trash" })}
+              >
                 Move to trash
               </button>
             </>
@@ -67,7 +92,7 @@ export default function EntryDetail({
           <Field label="Username" value={login.username} />
           {secret("Password", "password", login.hasPassword)}
           {login.urls.map((url, i) => (
-            <Field key={i} label={i === 0 ? "Website" : ""} value={url} />
+            <Field key={i} label={i === 0 ? "Website" : ""} name={`Website ${i + 1}`} value={url} />
           ))}
         </>
       )}
@@ -139,21 +164,30 @@ export default function EntryDetail({
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
+/** `name` identifies the field to screen readers where the label can't. */
+function Field({ label, name = label, value }: { label: string; name?: string; value: string }) {
   if (!value) return null;
   return (
     <div className="field">
       <div className="label">{label}</div>
       <div className="value secret">
         <span>{value}</span>
-        <CopyButton copy={() => api.copyText(value)} />
+        <CopyButton name={name} copy={() => api.copyText(value)} />
       </div>
     </div>
   );
 }
 
 /** Shows "Copied" briefly after a successful copy. */
-function CopyButton({ copy, onError }: { copy: () => Promise<void>; onError?: (e: unknown) => void }) {
+function CopyButton({
+  name,
+  copy,
+  onError,
+}: {
+  name: string;
+  copy: () => Promise<void>;
+  onError?: (e: unknown) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const click = async () => {
     try {
@@ -165,9 +199,14 @@ function CopyButton({ copy, onError }: { copy: () => Promise<void>; onError?: (e
     }
   };
   return (
-    <button className="link small copy" onClick={click} title="Copy">
-      {copied ? "Copied" : <Icon name="copy" />}
-    </button>
+    <>
+      <button className="link small copy" onClick={click} title="Copy" aria-label={`Copy ${name}`}>
+        {copied ? "Copied" : <Icon name="copy" />}
+      </button>
+      <span className="visually-hidden" role="status">
+        {copied && `${name} copied`}
+      </span>
+    </>
   );
 }
 
@@ -212,11 +251,15 @@ function SecretField({
       <div className="value secret">
         <span className={value === null ? "masked" : "revealed"}>{value ?? "••••••••"}</span>
         <span className="row">
-          <button className="link small" onClick={value === null ? reveal : hide}>
+          <button
+            className="link small"
+            aria-label={`${value === null ? "Reveal" : "Hide"} ${label}`}
+            onClick={value === null ? reveal : hide}
+          >
             {value === null ? "Reveal" : "Hide"}
           </button>
           {/* Copied in Rust: no need to reveal first, and the value never reaches the UI. */}
-          <CopyButton copy={() => api.copyField(entryId, field)} onError={onError} />
+          <CopyButton name={label} copy={() => api.copyField(entryId, field)} onError={onError} />
         </span>
       </div>
     </div>

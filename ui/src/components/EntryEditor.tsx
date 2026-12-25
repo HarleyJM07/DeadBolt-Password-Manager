@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api";
 import type { Address, EntryInput, EntryType, EntryView, Folder, SecretInput } from "../types";
 import { folderTree } from "./Folders";
 import Generator from "./Generator";
+import { GroupRow, focusOnMount, invalid } from "./a11y";
 
 /**
  * Secret fields start as `null`: "keep what's stored". The editor never
@@ -203,6 +204,8 @@ export default function EntryEditor({
   const [originalType, setOriginalType] = useState<EntryType | null>(null);
   const [saving, setSaving] = useState(false);
   const [showGenerator, setShowGenerator] = useState(false);
+  const generateButton = useRef<HTMLButtonElement>(null);
+  const addFieldButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -219,22 +222,29 @@ export default function EntryEditor({
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm({ ...form, [key]: value });
   const text = (key: keyof Form, label: string, props: { type?: string; placeholder?: string } = {}) => (
     <Row label={label}>
-      <input
-        type={props.type ?? "text"}
-        placeholder={props.placeholder}
-        value={form[key] as string}
-        onChange={(e) => set(key, e.target.value as never)}
-      />
+      {(id) => (
+        <input
+          id={id}
+          type={props.type ?? "text"}
+          placeholder={props.placeholder}
+          value={form[key] as string}
+          onChange={(e) => set(key, e.target.value as never)}
+        />
+      )}
     </Row>
   );
   const secret = (key: keyof Form, label: string, extra?: ReactNode, multiline = false) => (
     <Row label={label}>
-      <SecretBox
-        secret={form[key] as Secret}
-        onChange={(s) => set(key, s as never)}
-        extra={extra}
-        multiline={multiline}
-      />
+      {(id) => (
+        <SecretBox
+          id={id}
+          name={label}
+          secret={form[key] as Secret}
+          onChange={(s) => set(key, s as never)}
+          extra={extra}
+          multiline={multiline}
+        />
+      )}
     </Row>
   );
   const isValidMonth = form.expMonth === "" || (Number(form.expMonth) >= 1 && Number(form.expMonth) <= 12);
@@ -255,7 +265,9 @@ export default function EntryEditor({
   return (
     <form className="editor" onSubmit={submit}>
       <header>
-        <h2>{id ? "Edit item" : "New item"}</h2>
+        <h2 ref={focusOnMount} tabIndex={-1}>
+          {id ? "Edit item" : "New item"}
+        </h2>
         <div className="row">
           <button type="button" onClick={onCancel}>
             Cancel
@@ -267,14 +279,18 @@ export default function EntryEditor({
       </header>
 
       <Row label="Type">
-        <select value={form.type} onChange={(e) => set("type", e.target.value as EntryType)}>
-          <option value="login">Login</option>
-          <option value="card">Card</option>
-          <option value="identity">Identity</option>
-        </select>
+        {(id) => (
+          <select id={id} value={form.type} onChange={(e) => set("type", e.target.value as EntryType)}>
+            <option value="login">Login</option>
+            <option value="card">Card</option>
+            <option value="identity">Identity</option>
+          </select>
+        )}
       </Row>
       {id && originalType !== form.type && (
-        <p className="hint error">Changing the type discards this item's {originalType} fields when you save.</p>
+        <p className="hint error" role="alert">
+          Changing the type discards this item's {originalType} fields when you save.
+        </p>
       )}
       {text("title", "Title")}
 
@@ -284,7 +300,13 @@ export default function EntryEditor({
           {secret(
             "password",
             "Password",
-            <button type="button" className="link small" onClick={() => setShowGenerator(!showGenerator)}>
+            <button
+              type="button"
+              className="link small"
+              ref={generateButton}
+              aria-expanded={showGenerator}
+              onClick={() => setShowGenerator(!showGenerator)}
+            >
               Generate…
             </button>,
           )}
@@ -293,17 +315,21 @@ export default function EntryEditor({
               onUse={(value) => {
                 set("password", { ...form.password, value });
                 setShowGenerator(false);
+                generateButton.current?.focus();
               }}
               onError={onError}
             />
           )}
           <Row label="Websites">
-            <textarea
-              rows={2}
-              placeholder="One per line"
-              value={form.urls}
-              onChange={(e) => set("urls", e.target.value)}
-            />
+            {(id) => (
+              <textarea
+                id={id}
+                rows={2}
+                placeholder="One per line"
+                value={form.urls}
+                onChange={(e) => set("urls", e.target.value)}
+              />
+            )}
           </Row>
         </>
       )}
@@ -313,11 +339,13 @@ export default function EntryEditor({
           {text("cardholderName", "Cardholder")}
           {text("brand", "Brand", { placeholder: "Visa, Mastercard…" })}
           {secret("number", "Number")}
-          <Row label="Expires">
+          <GroupRow label="Expires">
             <div className="row">
               <input
                 className="short"
                 inputMode="numeric"
+                aria-label="Month"
+                {...invalid(!isValidMonth, "month-error")}
                 placeholder="MM"
                 value={form.expMonth}
                 onChange={(e) => set("expMonth", e.target.value.replace(/\D/g, "").slice(0, 2))}
@@ -325,13 +353,14 @@ export default function EntryEditor({
               <input
                 className="short"
                 inputMode="numeric"
+                aria-label="Year"
                 placeholder="YYYY"
                 value={form.expYear}
                 onChange={(e) => set("expYear", e.target.value.replace(/\D/g, "").slice(0, 4))}
               />
             </div>
-          </Row>
-          {!isValidMonth && <p className="hint error">Month must be 1–12.</p>}
+          </GroupRow>
+          {!isValidMonth && <p className="hint error" id="month-error">Month must be 1–12.</p>}
           {secret("cvv", "Security code")}
           {secret("pin", "PIN")}
         </>
@@ -348,18 +377,21 @@ export default function EntryEditor({
           {(
             [
               ["line1", "Address"],
-              ["line2", ""],
+              ["line2", "Address line 2"],
               ["city", "City"],
               ["region", "State / region"],
               ["postalCode", "Postal code"],
               ["country", "Country"],
             ] as [keyof Address, string][]
           ).map(([key, label]) => (
-            <Row key={key} label={label}>
-              <input
-                value={form.address[key]}
-                onChange={(e) => set("address", { ...form.address, [key]: e.target.value })}
-              />
+            <Row key={key} label={label} hideLabel={key === "line2"}>
+              {(id) => (
+                <input
+                  id={id}
+                  value={form.address[key]}
+                  onChange={(e) => set("address", { ...form.address, [key]: e.target.value })}
+                />
+              )}
             </Row>
           ))}
           {secret("dateOfBirth", "Date of birth")}
@@ -377,12 +409,22 @@ export default function EntryEditor({
             form.customFields.map((x, j) => (j === i ? { ...x, ...patch } : x)),
           );
         return (
-          <div key={i} className="custom-field">
-            <input placeholder="Name" value={c.name} onChange={(e) => update({ name: e.target.value })} />
+          <div key={i} className="custom-field" role="group" aria-label={`Custom field ${i + 1}`}>
+            <input
+              aria-label="Name"
+              placeholder="Name"
+              value={c.name}
+              onChange={(e) => update({ name: e.target.value })}
+            />
             {c.isSecret ? (
-              <SecretBox secret={{ value: c.value, had: c.had }} onChange={(s) => update({ value: s.value })} />
+              <SecretBox
+                name="Value"
+                secret={{ value: c.value, had: c.had }}
+                onChange={(s) => update({ value: s.value })}
+              />
             ) : (
               <input
+                aria-label="Value"
                 placeholder="Value"
                 value={c.value ?? ""}
                 onChange={(e) => update({ value: e.target.value })}
@@ -395,7 +437,10 @@ export default function EntryEditor({
             <button
               type="button"
               className="link danger small"
-              onClick={() => set("customFields", form.customFields.filter((_, j) => j !== i))}
+              onClick={() => {
+                set("customFields", form.customFields.filter((_, j) => j !== i));
+                addFieldButton.current?.focus();
+              }}
             >
               Remove
             </button>
@@ -405,6 +450,7 @@ export default function EntryEditor({
       <button
         type="button"
         className="link small"
+        ref={addFieldButton}
         onClick={() =>
           set("customFields", [...form.customFields, { name: "", isSecret: false, value: "", had: false, from: null }])
         }
@@ -414,44 +460,69 @@ export default function EntryEditor({
 
       <h3>Organize</h3>
       <Row label="Folder">
-        <select value={form.folderId ?? ""} onChange={(e) => set("folderId", e.target.value || null)}>
-          <option value="">No folder</option>
-          {folderTree(folders).map(({ folder, depth }) => (
-            <option key={folder.id} value={folder.id}>
-              {"  ".repeat(depth) + folder.name}
-            </option>
-          ))}
-        </select>
+        {(id) => (
+          <select id={id} value={form.folderId ?? ""} onChange={(e) => set("folderId", e.target.value || null)}>
+            <option value="">No folder</option>
+            {folderTree(folders).map(({ folder, depth }) => (
+              <option key={folder.id} value={folder.id}>
+                {"  ".repeat(depth) + folder.name}
+              </option>
+            ))}
+          </select>
+        )}
       </Row>
       <Row label="Tags">
-        <input placeholder="Comma-separated" value={form.tags} onChange={(e) => set("tags", e.target.value)} />
+        {(id) => (
+          <input
+            id={id}
+            placeholder="Comma-separated"
+            value={form.tags}
+            onChange={(e) => set("tags", e.target.value)}
+          />
+        )}
       </Row>
-      <Row label="">
+      <div className="form-row">
+        <span />
         <label className="inline">
           <input type="checkbox" checked={form.favorite} onChange={(e) => set("favorite", e.target.checked)} />
           Favorite
         </label>
-      </Row>
+      </div>
       {secret("notes", "Notes", undefined, true)}
     </form>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+/** A labelled input: `children` gets the id the input must have. */
+function Row({
+  label,
+  hideLabel = false,
+  children,
+}: {
+  label: string;
+  hideLabel?: boolean;
+  children: (id: string) => ReactNode;
+}) {
+  const id = useId();
   return (
     <div className="form-row">
-      <label>{label}</label>
-      <div>{children}</div>
+      <label htmlFor={id}>{hideLabel ? <span className="visually-hidden">{label}</span> : label}</label>
+      <div>{children(id)}</div>
     </div>
   );
 }
 
+/** `id` is for a <label>; without one, `name` labels the box itself. */
 function SecretBox({
+  id,
+  name,
   secret,
   onChange,
   extra,
   multiline = false,
 }: {
+  id?: string;
+  name: string;
   secret: Secret;
   onChange: (s: Secret) => void;
   extra?: ReactNode;
@@ -460,12 +531,20 @@ function SecretBox({
   const [show, setShow] = useState(false);
   const unchanged = secret.value === null;
   const clearing = secret.value === "" && secret.had;
+  const box = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const attributes = { id, ref: box, "aria-label": id ? undefined : name };
+  // Clear and Keep replace each other, so the box takes the focus.
+  const change = (value: SecretInput) => {
+    onChange({ ...secret, value });
+    box.current?.focus();
+  };
   return (
     <div className="secret-box">
       <div className="row">
         {multiline ? (
           // A textarea can't be type="password"; mask it with CSS instead.
           <textarea
+            {...attributes}
             rows={4}
             className={show ? "" : "masked-text"}
             autoComplete="off"
@@ -476,6 +555,7 @@ function SecretBox({
           />
         ) : (
           <input
+            {...attributes}
             type={show ? "text" : "password"}
             autoComplete="off"
             placeholder={unchanged && secret.had ? "Unchanged — type to replace" : ""}
@@ -483,7 +563,12 @@ function SecretBox({
             onChange={(e) => onChange({ ...secret, value: e.target.value })}
           />
         )}
-        <button type="button" className="link small" onClick={() => setShow(!show)}>
+        <button
+          type="button"
+          className="link small"
+          aria-label={`${show ? "Hide" : "Show"} ${name}`}
+          onClick={() => setShow(!show)}
+        >
           {show ? "Hide" : "Show"}
         </button>
         {extra}
@@ -491,13 +576,13 @@ function SecretBox({
       {secret.had && !unchanged && (
         <div className="hint">
           {clearing ? "Will be cleared. " : "Will replace the saved value. "}
-          <button type="button" className="link small" onClick={() => onChange({ ...secret, value: null })}>
+          <button type="button" className="link small" onClick={() => change(null)}>
             Keep saved value
           </button>
         </div>
       )}
       {secret.had && unchanged && (
-        <button type="button" className="link small" onClick={() => onChange({ ...secret, value: "" })}>
+        <button type="button" className="link small" aria-label={`Clear ${name}`} onClick={() => change("")}>
           Clear
         </button>
       )}

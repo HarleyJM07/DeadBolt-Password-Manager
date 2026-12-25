@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, isApiError } from "../api";
 import { KEYSTORE_NAME, type QuickUnlockStatus } from "../types";
 
@@ -19,6 +19,7 @@ export default function Unlock({
   const [recoveryKey, setRecoveryKey] = useState("");
   // Wrong master passwords in a row; the backend adds a growing wait after 3.
   const [failures, setFailures] = useState(0);
+  const passwordBox = useRef<HTMLInputElement>(null);
 
   const recover = async (e: FormEvent) => {
     e.preventDefault();
@@ -81,6 +82,7 @@ export default function Unlock({
       if (wrong) setFailures((n) => n + 1);
       setError(wrong ? "Wrong password." : errorMessage(err));
       setPassword("");
+      passwordBox.current?.focus();
     } finally {
       setBusy(false);
     }
@@ -88,7 +90,7 @@ export default function Unlock({
 
   if (recovering) {
     return (
-      <div className="center-screen">
+      <main className="center-screen">
         <form className="card unlock" onSubmit={recover}>
           <h1>Unlock with recovery key</h1>
           <p className="muted path">{vaultPath}</p>
@@ -104,7 +106,7 @@ export default function Unlock({
             onChange={(e) => setRecoveryKey(e.target.value)}
           />
           <p className="hint muted">You'll set a new master password next.</p>
-          {error && <p className="error">{error}</p>}
+          {error && <p className="error" role="alert">{error}</p>}
           <div className="row end">
             <button
               type="button"
@@ -122,25 +124,26 @@ export default function Unlock({
             </button>
           </div>
         </form>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="center-screen">
+    <main className="center-screen">
       <form className="card unlock" onSubmit={submit}>
         <h1>Vault locked</h1>
         <p className="muted path">{vaultPath}</p>
         <label htmlFor="pw">Master password</label>
         <input
           id="pw"
+          ref={passwordBox}
           type="password"
           autoFocus
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {error && <p className="error">{error}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         {failures >= 3 && (
           <p className="hint muted">After several wrong tries, each new try waits a little longer.</p>
         )}
@@ -169,6 +172,6 @@ export default function Unlock({
           </button>
         </div>
       </form>
-    </div>
+    </main>
   );
 }

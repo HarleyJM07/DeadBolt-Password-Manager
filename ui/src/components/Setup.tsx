@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, isApiError } from "../api";
+import { focusOnMount, invalid } from "./a11y";
 
 const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
 const MIN_PASSWORD_LENGTH = 8;
@@ -62,21 +63,23 @@ export default function Setup({
   };
 
   return (
-    <div className="center-screen">
+    <main className="center-screen">
       <form className="card setup" onSubmit={submit}>
-        <h1>DeadBolt</h1>
+        <h1 ref={focusOnMount} tabIndex={-1}>
+          DeadBolt
+        </h1>
         <div className="tabs">
-          <button type="button" className={mode === "create" ? "active" : ""} onClick={() => switchMode("create")}>
+          <button type="button" aria-pressed={mode === "create"} className={mode === "create" ? "active" : ""} onClick={() => switchMode("create")}>
             Create a new vault
           </button>
-          <button type="button" className={mode === "open" ? "active" : ""} onClick={() => switchMode("open")}>
+          <button type="button" aria-pressed={mode === "open"} className={mode === "open" ? "active" : ""} onClick={() => switchMode("open")}>
             Open an existing vault
           </button>
         </div>
 
-        <label>Vault file</label>
+        <label htmlFor="vault-file">Vault file</label>
         <div className="row">
-          <input readOnly value={path ?? ""} placeholder="No file chosen" />
+          <input id="vault-file" readOnly value={path ?? ""} placeholder="No file chosen" />
           <button type="button" onClick={choose}>
             {mode === "create" ? "Choose location…" : "Choose file…"}
           </button>
@@ -87,6 +90,7 @@ export default function Setup({
           id="pw"
           type="password"
           autoComplete={mode === "create" ? "new-password" : "current-password"}
+          {...invalid(password !== "" && tooShort, "pw-error")}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -97,11 +101,12 @@ export default function Setup({
               id="confirm"
               type="password"
               autoComplete="new-password"
+              {...invalid(confirm !== "" && mismatch, "confirm-error")}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />
-            {password && tooShort && <p className="hint error">Use at least {MIN_PASSWORD_LENGTH} characters.</p>}
-            {confirm && mismatch && <p className="hint error">The passwords don't match.</p>}
+            {password && tooShort && <p className="hint error" id="pw-error">Use at least {MIN_PASSWORD_LENGTH} characters.</p>}
+            {confirm && mismatch && <p className="hint error" id="confirm-error">The passwords don't match.</p>}
             <p className="hint">
               If you forget this password, the vault can't be recovered. Nobody, including the
               makers of this app, can reset it.
@@ -109,7 +114,7 @@ export default function Setup({
           </>
         )}
 
-        {error && <p className="error">{error}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         <div className="row end">
           {onCancel && (
             <button type="button" onClick={onCancel}>
@@ -121,6 +126,6 @@ export default function Setup({
           </button>
         </div>
       </form>
-    </div>
+    </main>
   );
 }

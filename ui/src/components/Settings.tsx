@@ -10,6 +10,7 @@ import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
 import ExportBackup from "./Export";
 import Updates from "./Updates";
+import { ConfirmButton, GroupRow, focusOnMount, useReturnFocus } from "./a11y";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
@@ -19,30 +20,29 @@ const QUICK_UNLOCK_DAYS = [1, 3, 7, 14, 30, 60, 90];
 function MasterPassword({ onChanged }: { onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
+  const button = useReturnFocus(open);
   return (
-    <div className="form-row">
-      <label>Master password</label>
-      <div>
-        {open ? (
-          <ChangePassword
-            requireCurrent
-            onDone={() => {
-              setOpen(false);
-              setDone(true);
-              onChanged();
-            }}
-            onCancel={() => setOpen(false)}
-          />
-        ) : (
-          <div className="row">
-            <button type="button" onClick={() => (setOpen(true), setDone(false))}>
-              Change…
-            </button>
-            {done && <span className="muted small">Password changed</span>}
-          </div>
-        )}
-      </div>
-    </div>
+    <GroupRow label="Master password">
+      {open ? (
+        <ChangePassword
+          requireCurrent
+          onDone={() => {
+            setOpen(false);
+            setDone(true);
+            onChanged();
+          }}
+          onCancel={() => setOpen(false)}
+        />
+      ) : (
+        <button type="button" ref={button} onClick={() => (setOpen(true), setDone(false))}>
+          Change…
+        </button>
+      )}
+      {/* Always there: screen readers only announce changes to a region they know. */}
+      <span className="muted small" role="status">
+        {done && " Password changed"}
+      </span>
+    </GroupRow>
   );
 }
 
@@ -50,6 +50,7 @@ function MasterPassword({ onChanged }: { onChanged: () => void }) {
 function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e: unknown) => void }) {
   const [cost, setCost] = useState<UnlockCostData | null>(null);
   const [open, setOpen] = useState(false);
+  const button = useReturnFocus(open);
   const [seconds, setSeconds] = useState(UNLOCK_SECONDS[0]);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,67 +90,65 @@ function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e
 
   if (!cost) return null;
   return (
-    <div className="form-row">
-      <label>Unlock time</label>
-      <div>
-        <p className="hint muted" id="unlock-cost">
-          Each password guess takes {cost.memoryMib} MiB of memory and {cost.passes} passes. A longer unlock
-          time makes a stolen vault file harder to crack.
-        </p>
-        {open ? (
-          <form className="change-password" onSubmit={submit}>
-            <label htmlFor="unlock-seconds">Time to unlock on this computer</label>
-            <select
-              id="unlock-seconds"
-              value={seconds}
-              disabled={busy}
-              onChange={(e) => setSeconds(Number(e.target.value))}
-            >
-              {UNLOCK_SECONDS.map((s) => (
-                <option key={s} value={s}>
-                  About {s} second{s === 1 ? "" : "s"}
-                </option>
-              ))}
-            </select>
-            <label htmlFor="unlock-cost-pw">Master password</label>
-            <input
-              id="unlock-cost-pw"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            {error && <p className="error">{error}</p>}
-            <p className="hint muted">
-              Slower computers will take longer to open this vault. Changing this turns off quick unlock; turn
-              it on again afterwards.
-            </p>
-            <div className="row end">
-              <button type="button" className="link" disabled={busy} onClick={close}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={!password || busy}>
-                {busy ? "Measuring…" : "Change unlock time"}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div className="row">
-            <button type="button" onClick={() => (setOpen(true), setResult(null))}>
-              Change…
+    <GroupRow label="Unlock time">
+      <p className="hint muted" id="unlock-cost">
+        Each password guess takes {cost.memoryMib} MiB of memory and {cost.passes} passes. A longer unlock
+        time makes a stolen vault file harder to crack.
+      </p>
+      {open ? (
+        <form className="change-password" onSubmit={submit}>
+          <label htmlFor="unlock-seconds">Time to unlock on this computer</label>
+          <select
+            id="unlock-seconds"
+            autoFocus
+            value={seconds}
+            disabled={busy}
+            onChange={(e) => setSeconds(Number(e.target.value))}
+          >
+            {UNLOCK_SECONDS.map((s) => (
+              <option key={s} value={s}>
+                About {s} second{s === 1 ? "" : "s"}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="unlock-cost-pw">Master password</label>
+          <input
+            id="unlock-cost-pw"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          {error && <p className="error" role="alert">{error}</p>}
+          <p className="hint muted">
+            Slower computers will take longer to open this vault. Changing this turns off quick unlock; turn
+            it on again afterwards.
+          </p>
+          <div className="row end">
+            <button type="button" className="link" disabled={busy} onClick={close}>
+              Cancel
             </button>
-            {result && <span className="muted small">{result}</span>}
+            <button type="submit" className="primary" disabled={!password || busy}>
+              {busy ? "Measuring…" : "Change unlock time"}
+            </button>
           </div>
-        )}
-      </div>
-    </div>
+        </form>
+      ) : (
+        <button type="button" ref={button} onClick={() => (setOpen(true), setResult(null))}>
+          Change…
+        </button>
+      )}
+      <span className="muted small" role="status">
+        {result && ` ${result}`}
+      </span>
+    </GroupRow>
   );
 }
 
 function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
   const [has, setHas] = useState<boolean | null>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const createButton = useReturnFocus(shown !== null);
 
   const refresh = useCallback(() => {
     api.hasRecoveryKey().then(setHas).catch(onError);
@@ -167,7 +166,7 @@ function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
   const remove = async () => {
     try {
       await api.removeRecoveryKey();
-      setConfirmRemove(false);
+      createButton.current?.focus();
       refresh();
     } catch (e) {
       onError(e);
@@ -176,49 +175,39 @@ function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
 
   if (has === null) return null;
   return (
-    <div className="form-row">
-      <label>Recovery key</label>
-      <div>
-        {shown ? (
-          <RecoveryKeyView
-            recoveryKey={shown}
-            onDone={() => {
-              setShown(null);
-              refresh();
-            }}
-          />
-        ) : (
-          <>
-            <p className="hint muted" id="recovery-status">
-              {has
-                ? "Set. It opens the vault if you forget your master password."
-                : "Not set. Without one, a forgotten master password means the vault is lost."}
-            </p>
-            <div className="row">
-              <button type="button" onClick={create}>
-                {has ? "Replace…" : "Create recovery key"}
-              </button>
-              {has &&
-                (confirmRemove ? (
-                  <>
-                    <span className="small">Remove it?</span>
-                    <button type="button" className="danger" onClick={remove}>
-                      Remove
-                    </button>
-                    <button type="button" className="link" onClick={() => setConfirmRemove(false)}>
-                      Keep
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="link" onClick={() => setConfirmRemove(true)}>
-                    Remove
-                  </button>
-                ))}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+    <GroupRow label="Recovery key">
+      {shown ? (
+        <RecoveryKeyView
+          recoveryKey={shown}
+          onDone={() => {
+            setShown(null);
+            refresh();
+          }}
+        />
+      ) : (
+        <>
+          <p className="hint muted" id="recovery-status">
+            {has
+              ? "Set. It opens the vault if you forget your master password."
+              : "Not set. Without one, a forgotten master password means the vault is lost."}
+          </p>
+          <div className="row">
+            <button type="button" ref={createButton} onClick={create}>
+              {has ? "Replace…" : "Create recovery key"}
+            </button>
+            {has && (
+              <ConfirmButton
+                label="Remove"
+                question="Remove it?"
+                confirmLabel="Remove"
+                className="link"
+                onConfirm={remove}
+              />
+            )}
+          </div>
+        </>
+      )}
+    </GroupRow>
   );
 }
 
@@ -306,9 +295,11 @@ function QuickUnlock({
 }
 
 export default function Settings({
+  focusOnOpen = false,
   onError,
   onImported,
 }: {
+  focusOnOpen?: boolean;
   onError: (e: unknown) => void;
   onImported: () => void;
 }) {
@@ -336,8 +327,12 @@ export default function Settings({
   return (
     <div className="editor">
       <header>
-        <h2>Settings</h2>
-        {saved && <span className="muted small">Saved</span>}
+        <h2 ref={focusOnOpen ? focusOnMount : undefined} tabIndex={-1}>
+          Settings
+        </h2>
+        <span className="muted small" role="status">
+          {saved && "Saved"}
+        </span>
       </header>
 
       <div className="form-row">
@@ -386,18 +381,15 @@ export default function Settings({
         onDays={(quickUnlockDays) => update({ quickUnlockDays })}
         onError={onError}
       />
-      <div className="form-row">
-        <label>Import</label>
+      <GroupRow label="Import">
         <ImportFromBitwarden onImported={onImported} />
-      </div>
-      <div className="form-row">
-        <label>Backup</label>
+      </GroupRow>
+      <GroupRow label="Backup">
         <ExportBackup />
-      </div>
-      <div className="form-row">
-        <label>Updates</label>
+      </GroupRow>
+      <GroupRow label="Updates">
         <Updates enabled={settings.checkForUpdates} onToggle={(checkForUpdates) => update({ checkForUpdates })} />
-      </div>
+      </GroupRow>
     </div>
   );
 }

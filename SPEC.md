@@ -158,7 +158,7 @@ Organization:
 - **Search** covers title, subtitle (login username, identity name, card brand and last 4), URL hosts, tags and folder name, and runs in Rust. Every search term must match. It never matches against secret fields.
 - Card numbers show their last 4 digits only when the number has at least 12 digits, so a short number is never shown in full.
 
-Deleted entries go to **Trash** and are purged after 30 days or when the user empties it.
+Deleted entries go to **Trash** and are purged after 30 days or when the user empties it. Emptying it, or deleting one item from it, asks for confirmation in place.
 
 ## 7. Features
 
@@ -207,7 +207,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ## 8. UX Flows
 
 1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (minimum score 3, or the user explicitly accepts a weak password). Next, offer a recovery key with a printable sheet, then offer quick unlock.
-2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons.
+2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons. The list is one Tab stop: arrow keys move through it and Enter opens an entry.
 3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
 

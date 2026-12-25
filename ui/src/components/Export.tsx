@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "../api";
+import { invalid, useReturnFocus } from "./a11y";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -15,6 +16,7 @@ export default function ExportBackup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const button = useReturnFocus(open);
 
   const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
   const mismatch = confirm.length > 0 && password !== confirm;
@@ -48,12 +50,12 @@ export default function ExportBackup() {
   if (!open) {
     return (
       <div>
-        <button type="button" onClick={() => (setOpen(true), setDone(null))}>
+        <button type="button" ref={button} onClick={() => (setOpen(true), setDone(null))}>
           Export encrypted backup…
         </button>
         <p className="hint muted">A copy of the vault in a separate file, protected by a password you choose.</p>
         {done && (
-          <div className="notice ok" id="export-done">
+          <div className="notice ok" id="export-done" role="alert">
             <p>Backup saved and checked: {done}</p>
             <p>
               To restore it, use “Open an existing vault” with the backup's password. Your recovery key doesn't open
@@ -73,23 +75,25 @@ export default function ExportBackup() {
         type="password"
         autoComplete="new-password"
         autoFocus
+        {...invalid(tooShort, "backup-pw-error")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      {tooShort && <p className="hint error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
+      {tooShort && <p className="hint error" id="backup-pw-error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
       <label htmlFor="backup-confirm">Confirm backup password</label>
       <input
         id="backup-confirm"
         type="password"
         autoComplete="new-password"
+        {...invalid(mismatch, "backup-confirm-error")}
         value={confirm}
         onChange={(e) => setConfirm(e.target.value)}
       />
-      {mismatch && <p className="hint error">The passwords don't match.</p>}
+      {mismatch && <p className="hint error" id="backup-confirm-error">The passwords don't match.</p>}
       <p className="hint muted">
         Anyone with the file and this password can open the backup. The recovery key doesn't work for it.
       </p>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="row end">
         <button type="button" className="link" onClick={() => (setOpen(false), setPassword(""), setConfirm(""))}>
           Cancel

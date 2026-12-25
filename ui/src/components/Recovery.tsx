@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage, isApiError } from "../api";
+import { focusOnMount, invalid } from "./a11y";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -12,7 +13,9 @@ export function RecoveryKeyView({ recoveryKey, onDone }: { recoveryKey: string; 
   return (
     <div className="recovery">
       <div className="recovery-sheet">
-        <h2>Recovery key</h2>
+        <h2 ref={focusOnMount} tabIndex={-1}>
+          Recovery key
+        </h2>
         <p>
           This key opens your vault if you forget your master password. Keep it somewhere safe and
           offline, apart from your computer. Anyone who has it and your vault file can open the vault.
@@ -53,18 +56,20 @@ export function RecoveryOffer({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div className="center-screen">
+    <main className="center-screen">
       <div className="card wide">
         {key ? (
           <RecoveryKeyView recoveryKey={key} onDone={onDone} />
         ) : (
           <>
-            <h1>Create a recovery key?</h1>
+            <h1 ref={focusOnMount} tabIndex={-1}>
+              Create a recovery key?
+            </h1>
             <p>
               If you forget your master password, a recovery key is the only way back into your vault.
               Without one, a forgotten password means the vault is lost for good.
             </p>
-            {error && <p className="error">{error}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
             <div className="row end">
               <button type="button" className="link" onClick={onDone}>
                 Skip for now
@@ -77,7 +82,7 @@ export function RecoveryOffer({ onDone }: { onDone: () => void }) {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -136,6 +141,7 @@ export function ChangePassword({
             id="current-pw"
             type="password"
             autoComplete="current-password"
+            autoFocus
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
           />
@@ -147,20 +153,22 @@ export function ChangePassword({
         type="password"
         autoComplete="new-password"
         autoFocus={!requireCurrent}
+        {...invalid(tooShort, "new-pw-error")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      {tooShort && <p className="hint error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
+      {tooShort && <p className="hint error" id="new-pw-error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
       <label htmlFor="confirm-pw">Confirm new password</label>
       <input
         id="confirm-pw"
         type="password"
         autoComplete="new-password"
+        {...invalid(mismatch, "confirm-pw-error")}
         value={confirm}
         onChange={(e) => setConfirm(e.target.value)}
       />
-      {mismatch && <p className="hint error">The passwords don't match.</p>}
-      {error && <p className="error">{error}</p>}
+      {mismatch && <p className="hint error" id="confirm-pw-error">The passwords don't match.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <p className="hint muted">Changing the password turns off quick unlock; turn it on again afterwards.</p>
       <div className="row end">
         {onCancel && (
@@ -179,12 +187,12 @@ export function ChangePassword({
 /** After a recovery-key unlock, nothing else is shown until a new password is set. */
 export function ForcedNewPassword({ onDone }: { onDone: () => void }) {
   return (
-    <div className="center-screen">
+    <main className="center-screen">
       <div className="card">
         <h1>Set a new master password</h1>
         <p>You unlocked with your recovery key. Choose a new master password to continue.</p>
         <ChangePassword requireCurrent={false} onDone={onDone} />
       </div>
-    </div>
+    </main>
   );
 }

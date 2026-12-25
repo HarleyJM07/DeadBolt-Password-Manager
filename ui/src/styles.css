@@ -128,6 +128,26 @@ button.link.danger {
   color: var(--danger);
 }
 
+/* Focused by the app to mark where you are; not a control. */
+[tabindex="-1"]:not([role="option"]):focus {
+  outline: none;
+}
+/* For screen readers only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.nav-gap {
+  height: 1.7rem;
+  flex-shrink: 0;
+}
+
 .small {
   font-size: 0.85em;
 }
@@ -194,6 +214,8 @@ label.inline {
 .tabs button.active {
   background: var(--selected);
   border-color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+  font-weight: 600;
 }
 
 /* ---- main layout ---- */
@@ -250,6 +272,9 @@ label.inline {
 }
 .sidebar-item.active {
   background: var(--selected);
+  /* Not by colour alone. */
+  box-shadow: inset 3px 0 var(--accent);
+  font-weight: 600;
 }
 .folder-actions {
   padding: 0 0.5rem;
@@ -275,6 +300,9 @@ label.inline {
   padding: 0.75rem;
   border-bottom: 1px solid var(--border);
 }
+.list-header.trash {
+  flex-wrap: wrap;
+}
 .list-header strong {
   flex: 1;
 }
@@ -294,10 +322,16 @@ label.inline {
 }
 .list li.selected {
   background: var(--selected);
+  box-shadow: inset 3px 0 var(--accent);
 }
-.list li.empty {
-  cursor: default;
-  justify-content: center;
+.list .empty {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  text-align: center;
+}
+.list li:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .list .text {
   display: flex;
@@ -341,6 +375,10 @@ label.inline {
   align-items: center;
   gap: 1rem;
   margin-bottom: 1rem;
+}
+.detail header .row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .field {
   padding: 0.5rem 0;
@@ -386,7 +424,8 @@ label.inline {
   align-items: start;
   margin-bottom: 0.6rem;
 }
-.form-row > label {
+.form-row > label:not(.inline),
+.form-row > .row-label {
   padding-top: 0.45rem;
   color: var(--muted);
 }

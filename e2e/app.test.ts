@@ -132,7 +132,7 @@ step("trashed entries can be restored", async () => {
 
 step("the unlock time can be changed", async () => {
   await app.button("Settings");
-  await app.click("//div[label[normalize-space()='Unlock time']]//button[normalize-space()='Change…']");
+  await app.click("//div[span[normalize-space()='Unlock time']]//button[normalize-space()='Change…']");
   await app.type("//input[@id='unlock-cost-pw']", "not the password");
   await app.button("Change unlock time");
   await app.see("Your master password is wrong.");

@@ -75,7 +75,7 @@ test("when Rust locks the vault, everything it held leaves the page", async () =
   const user = userEvent.setup();
   render(<App />);
   await user.click(await screen.findByText("GitHub"));
-  await user.click(await screen.findByRole("button", { name: "Reveal" }));
+  await user.click(await screen.findByRole("button", { name: "Reveal Password" }));
   await screen.findByText("hunter2-secret");
 
   state = "locked";
@@ -140,4 +140,74 @@ test("a file changed by another program is only overwritten when the user says s
   await user.click(screen.getByRole("button", { name: "Overwrite file" }));
   await waitFor(() => expect(screen.queryByText("The vault file changed on disk")).toBeNull());
   expect(backend.args("overwrite_vault_file")).toHaveLength(1);
+});
+
+/** The main screen with a two-entry list that deleting removes from. */
+async function showList(trashed = false) {
+  let list = [summary, { ...summary, id: "e2", title: "Mail" }];
+  const remove = ({ id }: Record<string, unknown>) => void (list = list.filter((e) => e.id !== id));
+  const backend = mockBackend({
+    ...MAIN_SCREEN,
+    app_status: status(),
+    list_entries: () => list,
+    get_entry: ({ id }: Record<string, unknown>) =>
+      loginView({ ...list.find((e) => e.id === id), deletedAt: trashed ? 1 : null }),
+    trash_entry: remove,
+    delete_entry: remove,
+    empty_trash: () => ((list = []), 2),
+  });
+  render(<App />);
+  await screen.findByRole("option", { name: /GitHub/ });
+  return { backend, user: userEvent.setup() };
+}
+const focused = () => document.activeElement as HTMLElement;
+
+test("entries can be reached, opened and left with the keyboard", async () => {
+  const { user } = await showList();
+  expect(focused()).toBe(screen.getByLabelText("Search"));
+  await user.tab(); // + New
+  await user.tab();
+  expect(focused().textContent).toContain("GitHub");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(focused().textContent).toContain("Mail");
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "Mail" });
+  expect(focused().getAttribute("aria-selected")).toBe("true");
+  // One Tab from the list to the open entry, not through the other items.
+  await user.tab();
+  expect(focused()).toBe(screen.getByRole("button", { name: "Add to favorites" }));
+
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(focused().textContent).toBe("Edit item");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(focused().textContent).toBe("Mail"));
+
+  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  await screen.findByText("Moved to trash");
+  expect(focused()).toBe(screen.getByRole("region", { name: "All items" }));
+});
+
+test("deleting for good asks first, and Enter twice doesn't confirm", async () => {
+  const { backend, user } = await showList(true);
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  await user.click(await screen.findByRole("option", { name: /GitHub/ }));
+
+  (await screen.findByRole("button", { name: "Delete forever" })).focus();
+  await user.keyboard("{Enter}");
+  expect(focused().textContent).toBe("Keep");
+  await user.keyboard("{Enter}");
+  expect(focused().textContent).toBe("Delete forever");
+  expect(backend.args("delete_entry")).toHaveLength(0);
+
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+  expect(backend.args("delete_entry")).toEqual([{ id: "e1" }]);
+
+  await user.click(screen.getByRole("button", { name: "Empty trash" }));
+  expect(backend.args("empty_trash")).toHaveLength(0);
+  expect(screen.getByText("Delete 1 item forever?")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Delete all" }));
+  await screen.findByText("Nothing here.");
+  expect(backend.args("empty_trash")).toHaveLength(1);
 });

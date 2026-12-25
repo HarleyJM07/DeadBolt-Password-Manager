@@ -52,12 +52,12 @@ export default function Generator({ onUse, onError }: { onUse: (value: string) =
   );
 
   return (
-    <div className="generator">
+    <div className="generator" role="group" aria-label="Password generator">
       <div className="tabs">
-        <button type="button" className={mode === "password" ? "active" : ""} onClick={() => setMode("password")}>
+        <button type="button" aria-pressed={mode === "password"} className={mode === "password" ? "active" : ""} onClick={() => setMode("password")}>
           Password
         </button>
-        <button type="button" className={mode === "passphrase" ? "active" : ""} onClick={() => setMode("passphrase")}>
+        <button type="button" aria-pressed={mode === "passphrase"} className={mode === "passphrase" ? "active" : ""} onClick={() => setMode("passphrase")}>
           Passphrase
         </button>
       </div>
@@ -89,7 +89,7 @@ export default function Generator({ onUse, onError }: { onUse: (value: string) =
           {check("digits", "0–9")}
           {check("symbols", "!@#$")}
           {check("excludeAmbiguous", "Avoid look-alikes (0 O 1 l I)")}
-          {noClasses && <p className="hint error">Choose at least one character type.</p>}
+          {noClasses && <p className="hint error" role="alert">Choose at least one character type.</p>}
         </div>
       ) : (
         <div className="options">

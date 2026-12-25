@@ -85,7 +85,7 @@ export default function Updates({
           {busy === "checking" ? "Checking…" : "Check now"}
         </button>
       )}
-      {message && <p className="hint">{message}</p>}
+      <div role="status">{message && <p className="hint">{message}</p>}</div>
       {update && (
         <div className="notice ok" id="update-available">
           <p>
@@ -107,7 +107,7 @@ export default function Updates({
           )}
         </div>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }

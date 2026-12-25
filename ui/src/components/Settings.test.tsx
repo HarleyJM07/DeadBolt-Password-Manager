@@ -20,7 +20,7 @@ async function open(handlers: Record<string, unknown> = {}) {
   await screen.findByText("Recovery key");
   return { backend, onImported, user: userEvent.setup() };
 }
-const row = (label: string) => within(screen.getByText(label, { selector: ".form-row > label" }).parentElement!);
+const row = (label: string) => within(screen.getByText(label, { selector: ".form-row > .row-label" }).parentElement!);
 
 test("a changed setting is saved together with the others", async () => {
   const { backend, user } = await open({

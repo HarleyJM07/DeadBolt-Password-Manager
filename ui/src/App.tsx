@@ -44,8 +44,8 @@ export default function App() {
     await refresh();
   }, [refresh]);
 
-  if (error) return <div className="center-screen error">{error}</div>;
-  if (!status) return <div className="center-screen muted">Loading…</div>;
+  if (error) return <main className="center-screen error" role="alert">{error}</main>;
+  if (!status) return <main className="center-screen muted">Loading…</main>;
 
   if (status.state === "noVault" || choosingVault) {
     return (
