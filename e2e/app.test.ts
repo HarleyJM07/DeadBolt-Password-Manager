@@ -7,13 +7,13 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { App, Profile, TEST_VAULT_PASSWORD as PASSWORD, annotate, describe } from "./driver.ts";
+import { App, Profile, TEST_VAULT_PASSWORD as PASSWORD, annotate, describe, until } from "./driver.ts";
 
 const NEW_PASSWORD = "a different long password";
 const SECRET = "s3cret-Entry-pw";
@@ -226,6 +226,9 @@ step("a recovery key resets a forgotten password", async () => {
   await app.type("//textarea[@id='recovery-key']", recoveryKey);
   await app.button("Unlock");
   await app.see("Set a new master password");
+  for (const cmd of ["list_entries", "has_recovery_key", "delete_backups"]) {
+    assert.match(JSON.stringify(await app.invoke(cmd, { trash: false })), /mustChangePassword/, cmd);
+  }
   await app.type("//input[@id='new-pw']", NEW_PASSWORD);
   await app.type("//input[@id='confirm-pw']", NEW_PASSWORD);
   await app.button("Change password");
@@ -251,4 +254,25 @@ step("after a restart the vault is remembered and only the new password opens it
   await app.click(item("Example Mail"));
   await app.button("Reveal");
   await app.see(SECRET);
+});
+
+step("an older version of the vault file put in its place is noticed", async () => {
+  const warning = "This vault file is an older version";
+  const old = readFileSync(vault);
+  await app.button("Move to trash");
+  await app.see("Nothing here.");
+  await app.button("Lock");
+  writeFileSync(vault, old);
+  for (let i = 0; i < 2; i++) {
+    await unlock(NEW_PASSWORD);
+    await app.see(warning);
+    await app.click(item("Example Mail"));
+    if (i === 0) await app.button("Lock");
+  }
+  await app.button("Use this version");
+  await until("the warning to go", async () => !(await app.text()).includes(warning));
+  await app.button("Lock");
+  await unlock(NEW_PASSWORD);
+  await app.click(item("Example Mail"));
+  assert.ok(!(await app.text()).includes(warning), "accepted for good");
 });

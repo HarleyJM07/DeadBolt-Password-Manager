@@ -42,6 +42,8 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 - New vault and backup passwords are rated with zxcvbn, and one that is easy to guess is only used if you insist.
 - Quick-unlock data is never in the vault file, so a copied file can only be opened with the master password or recovery key.
 
+- An older copy of the vault put in place of the current one, which undoes later changes and even a password change, is pointed out after unlocking, if this computer opened or saved both versions.
+
 **What the file still reveals** (the header is plaintext): that it is a DeadBolt vault, a random vault ID, the Argon2 settings, the creation time, and the app version that wrote it. The file's size (to within 4 KiB) and modification time are visible as with any file.
 
 **Residual risks**
@@ -49,19 +51,20 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 - **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key). If you changed the password because the old one leaked, delete the backups too (Settings → Backup → Delete earlier versions). Copies someone already took can't be recalled: also change the passwords that were in them. In the same way, raising the unlock time doesn't strengthen existing backups: they keep the Argon2 settings they were written with.
 - **Password changes made with version 0.3.1 or earlier** kept the VK, so someone with the old password and an old copy of the file can still open the vault. Changing the password (or replacing the recovery key) once more with a later version fixes that.
 - **Vaults from version 0.1.0** use the minimum Argon2 settings above until you change the unlock time in Settings.
+- **Older copies this computer never saw**, such as a version saved on another computer, are not recognised as old, and neither is anything after `history.json` is deleted. Before unlocking there is no hint either: if a password change was undone, the new password is simply wrong.
 - **Exported backups** are protected only by the password chosen at export time, which may be weaker than the master password. The recovery key doesn't open them.
 
 ## 2. Other users on the same computer
 
 **Protections**
-- On Linux the vault, its backups, `config.json` and `quick-unlock.json` are created readable only by you (0600, folders 0700). On Windows, `config.json` and `quick-unlock.json` live under your profile, which other users can't read, and the vault, its backups and exports are readable only by you and administrators wherever they are on a local drive.
+- On Linux the vault, its backups, `config.json`, `quick-unlock.json` and `history.json` are created readable only by you (0600, folders 0700). On Windows, the last three live under your profile, which other users can't read, and the vault, its backups and exports are readable only by you and administrators wherever they are on a local drive.
 - Other users can't read the app's memory, your clipboard, or your Secret Service (Linux) or Windows Hello keys.
 - In release builds on Linux the app process is marked non-dumpable: a crash writes no core file with decrypted secrets, and even processes running as *you* can't attach a debugger to it or read its memory through `/proc` (root still can).
 - On Windows, your other programs can't open DeadBolt's process to read or change its memory, or lift that restriction. This raises the bar rather than closing the door: administrators can get around it, and so can malware running as you, for example by tampering with DeadBolt before it starts.
 
 **Residual risks**
 - On Windows, a vault on a network or removable drive is readable by whoever can read its folder, which makes it only as safe as case 1. So are a vault and backups written by version 0.3.1 or earlier outside your profile: the vault until it is next saved, old backups until they are replaced or deleted.
-- `config.json` names the last vault's path; `quick-unlock.json` lists enrolled vault IDs and enrollment times. Neither holds anything that unlocks a vault.
+- `config.json` names the last vault's path; `quick-unlock.json` lists enrolled vault IDs and enrollment times; `history.json` holds fingerprints of vault files, which show how often a vault was saved here. None of them holds anything that unlocks a vault.
 
 ## 3. Update server and network
 
@@ -102,7 +105,7 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 
 ## Memory, disk and clipboard
 
-- Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard, messages between the web view and Rust, the password strength estimator) can't be wiped.
+- Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard, messages between the web view and Rust and their JSON encoding, the password strength estimator) can't be wiped.
 - **Swap and hibernation**: the vault key and the keys that wrap it are locked into RAM, so the OS doesn't write them to swap (unless it refuses the lock, in which case DeadBolt carries on without). Decrypted entries, the master password while it is being checked, and the web view's memory are **not** locked and may reach swap. Hibernation writes all of RAM to disk, locked or not; DeadBolt locks the vault first, but can't wipe the web view's memory. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
 - **Windows crash reports**: DeadBolt asks Windows to leave heap memory out of crash reports. An administrator can still set up full crash dumps, and then a crash while unlocked could write secrets to disk.
 - **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock or exit, if it still holds what DeadBolt copied; not if DeadBolt crashes or is killed first). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, copies are marked as passwords, which KDE's and some other clipboard managers follow by not recording them; others may keep them in their history. If yours does, turn its history off or exclude DeadBolt from it.

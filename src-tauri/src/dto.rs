@@ -22,6 +22,8 @@ pub struct Status {
     pub vault_path: Option<String>,
     /// Unlocked with the recovery key: a new master password must be set.
     pub must_change_password: bool,
+    /// The unlocked file is an older version than one seen here before.
+    pub older_version: bool,
 }
 
 #[derive(Debug, Serialize)]

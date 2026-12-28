@@ -133,7 +133,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - The master password is required for the first unlock after each app start; quick unlock then works for that vault until the app exits.
    - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.
    - Windows Hello was checked by hand on Windows before v0.1.0 (from the CI-built MSI), along with locking on Win+L and sleep, and clipboard-history exclusion. There are no automated tests for these.
-3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. A recovery unlock doesn't enable quick unlock.
+3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. Rust enforces this: until then, every other command that uses the vault fails. A recovery unlock doesn't enable quick unlock.
 - **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password, and replaces the recovery key if there is one (§4).
 - **Lasting access needs the master password**, not just an unlocked vault: creating, replacing or removing the recovery key, turning on quick unlock, and exporting a backup all ask for it. The backend checks it.
 
@@ -147,6 +147,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
   - Windows: a hidden top-level window gets `WM_WTSSESSION_CHANGE`/`WTS_SESSION_LOCK` (via `WTSRegisterSessionNotification`) and `WM_POWERBROADCAST`/`PBT_APMSUSPEND`. Modern Standby sends no suspend message; the session locks when the screen turns off, which the lock notification catches.
   - Linux: systemd-logind over the system D-Bus: `Manager.PrepareForSleep(true)`, the session's `Lock` signal, and the session's `LockedHint` turning true (GNOME/KDE screen lockers set this rather than sending `Lock`). Match rules require the sender to be `org.freedesktop.login1`, so other programs can't fake these. A logind delay inhibitor holds off sleep until the vault is locked (at most logind's own limit, 5 s by default). If the D-Bus connection fails, it is retried every 30 s. The session is the one the process belongs to, else the user's display session (looked up by UID).
   - If notifications are unavailable (no logind, for example), idle auto-lock still applies.
+- Argon2's working memory and the vault decoder's buffer are zeroized after use too (`tests/wiped.rs` searches memory for what decoding leaves).
 - Locking zeroizes the decrypted vault and the VK, clears the clipboard if the app put a secret there, and tells the UI to drop all cached data.
 
 ## 6. Data Model
@@ -210,8 +211,9 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - **Private files:** the vault, its backups and exports are created for this user only: mode 0600 on Unix; on a local Windows drive, an access list of its own (this user, administrators, SYSTEM) instead of the folder's. Every save creates a new file, so this also applies to older vaults from their next save. Network and removable drives keep the folder's access list, because the user can have another ID there and would be locked out.
 - **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file. Settings can delete them all, for when an old password or recovery key may be known to someone else.
 - Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
-- The app's own files (`config.json`, `quick-unlock.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).
+- The app's own files (`config.json`, `quick-unlock.json`, `history.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).
 - If the file on disk changed since it was loaded (e.g. through user-managed sync), warn the user and refuse to overwrite it silently.
+- **Older versions:** `history.json` in local app data keeps the fingerprints (SHA-256) of the last 500 versions of each vault file that this computer opened or saved. If an unlocked file matches one that isn't the latest, the main screen warns until the user chooses "Use this version". This was preferred to a revision number inside the vault, which would also catch old versions this computer never saw, but needs a new vault version that earlier apps can't open.
 
 ## 8. UX Flows
 
@@ -228,7 +230,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - [x] The web view's form autofill is off (`generalAutofillEnabled`), since WebView2 would store what is typed into entries unencrypted in its own profile. Entry, folder and search inputs also set `autocomplete="off"`.
 - [x] Release builds have devtools off (Tauri's `devtools` feature is not enabled), a strict CSP, and only the minimal Tauri capabilities.
 - [x] Update packages are verified against the update-signing key before install, and the signed version must match the announced one. The manifest itself is not signed, so a malicious server can still withhold updates (freeze), but can't install anything not signed with our key.
-- [x] Dependencies are audited in CI with `cargo audit` and `npm audit` (`cargo deny` not adopted).
+- [x] Dependencies are audited in CI with `cargo audit` and `npm audit`, on every change and weekly (`audit.yml`) (`cargo deny` not adopted).
 - [x] A threat model document is in `docs/THREAT_MODEL.md`. In scope: an attacker who has the vault file, other non-admin local users, and a malicious update server. Out of scope: malware running as the user, and kernel or admin compromise.
 
 ## 10. Testing & Quality
@@ -238,7 +240,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Property tests for the generator (length, character classes, distribution sanity).
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
 - Frontend: component tests (Vitest + Testing Library, `ui/src/**/*.test.tsx`), with the Rust side mocked at the IPC boundary. One test checks that the UI, the command handler, `build.rs` and the capability file agree on the list of commands, and that the webview is granted nothing else.
-- End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: open a vault (a copy of a test vector, since creating one takes a native dialog), delete, add, reveal, search, try to send data out of the webview or name a file from it, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs and what needs one (creating a vault, choosing one, export, import), the clipboard, quick unlock, and OS lock and sleep events.
+- End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: open a vault (a copy of a test vector, since creating one takes a native dialog), delete, add, reveal, search, try to send data out of the webview or name a file from it, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart, put back an older vault file. Not covered: native file dialogs and what needs one (creating a vault, choosing one, export, import), the clipboard, quick unlock, and OS lock and sleep events.
 - AppImage update test (`e2e/update.test.ts`, Linux CI): two release builds that differ only in version, signed with a throwaway key the way the release workflow does it and served from localhost. The old one must refuse a tampered package, install the good one and restart as the new version, with no helper process or mount left from the old one; the vault must still open. Not covered: the real endpoint and signing key, MSI updates, and updates from versions already released.
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end and update tests, and builds the packages on both OSes.
 

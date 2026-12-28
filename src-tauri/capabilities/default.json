@@ -13,6 +13,7 @@
     "allow-unlock",
     "allow-lock",
     "allow-overwrite-vault-file",
+    "allow-accept-older-version",
     "allow-list-entries",
     "allow-list-folders",
     "allow-list-tags",

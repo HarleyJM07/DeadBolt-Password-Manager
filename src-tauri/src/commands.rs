@@ -96,6 +96,7 @@ async fn with_password<T: Send + 'static>(
 pub fn app_status(state: State<'_, AppState>) -> Status {
     let config = state.config();
     let must_change_password = state.must_change_password();
+    let older_version = state.older_version();
     let state = match (&config.last_vault_path, state.is_unlocked()) {
         (_, true) => VaultState::Unlocked,
         (Some(_), false) => VaultState::Locked,
@@ -104,6 +105,7 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
     Status {
         state,
         must_change_password,
+        older_version,
         vault_path: config
             .last_vault_path
             .map(|p| p.to_string_lossy().into_owned()),
@@ -194,6 +196,12 @@ pub fn lock(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn overwrite_vault_file(state: State<'_, AppState>) -> ApiResult<()> {
     state.with_session(|s| Ok(s.save_overwriting()?))
+}
+
+/// Go on with a vault file that is older than one seen here before.
+#[tauri::command]
+pub fn accept_older_version(state: State<'_, AppState>) -> ApiResult<()> {
+    state.accept_older_version()
 }
 
 // ---- reading -------------------------------------------------------------------
@@ -561,9 +569,13 @@ async fn rekey<T: Send + 'static>(
         Ok((result, quick_unlock::vault_id(s.header())))
     })
     .await?;
-    app.state::<AppState>().password_changed(&vault_id);
-    let _ = platform::keystore::delete(&vault_id).await;
+    rekeyed(app, &vault_id).await;
     Ok(result)
+}
+
+async fn rekeyed(app: &AppHandle, vault_id: &str) {
+    app.state::<AppState>().password_changed(vault_id);
+    let _ = platform::keystore::delete(vault_id).await;
 }
 
 /// Delete the rolling backups, which still open with the passwords and
@@ -609,15 +621,28 @@ pub async fn change_master_password(
         ));
     }
     password::check_new(&new_password, accept_weak)?;
-    rekey(&app, move |s| {
-        if let Some(current) = current.filter(|_| need_current) {
-            s.check_password(current.expose())?;
-        }
+    let change = move |s: &mut UnlockedVault| {
         let kdf = s.header().kdf.at_least_default();
         let recovery = s.change_password(new_password.expose(), kdf)?;
         Ok(recovery.as_ref().map(show_once))
+    };
+    if let Some(current) = current.filter(|_| need_current) {
+        return rekey(&app, move |s| {
+            s.check_password(current.expose())?;
+            change(s)
+        })
+        .await;
+    }
+    let handle = app.clone();
+    let (recovery, vault_id) = blocking(move || {
+        handle.state::<AppState>().with_recovered_session(|s| {
+            let recovery = change(s)?;
+            Ok((recovery, quick_unlock::vault_id(s.header())))
+        })
     })
-    .await
+    .await?;
+    rekeyed(&app, &vault_id).await;
+    Ok(recovery)
 }
 
 /// How much work each master-password guess takes for the open vault.

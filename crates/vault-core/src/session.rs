@@ -185,6 +185,11 @@ impl UnlockedVault {
         &self.header
     }
 
+    /// Of the file as last read or written: names this version of it.
+    pub fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint
+    }
+
     pub fn vault(&self) -> &Vault {
         &self.vault
     }

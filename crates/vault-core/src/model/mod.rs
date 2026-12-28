@@ -71,7 +71,11 @@ impl Vault {
     /// Decode and validate a decrypted payload.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let mut reader = bytes;
-        let vault: Self = ciborium::from_reader(&mut reader)
+        // Every string passes through this buffer, so wipe it. Large enough
+        // for any of them to pass in one piece: longer ones are collected in
+        // a growing String, which frees old copies without wiping them.
+        let mut scratch = Zeroizing::new(vec![0; bytes.len()]);
+        let vault: Self = ciborium::de::from_reader_with_buffer(&mut reader, &mut scratch)
             .map_err(|_| ModelError::Malformed("invalid CBOR or schema"))?;
         if !reader.is_empty() {
             return Err(ModelError::Malformed("trailing bytes"));

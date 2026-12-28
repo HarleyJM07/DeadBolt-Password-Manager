@@ -45,6 +45,7 @@ export const api = {
   unlock: (password: string) => invoke<void>("unlock", { password }),
   lock: () => invoke<void>("lock"),
   overwriteVaultFile: () => invoke<void>("overwrite_vault_file"),
+  acceptOlderVersion: () => invoke<void>("accept_older_version"),
 
   listEntries: (query: string | null, trash: boolean) =>
     invoke<EntrySummary[]>("list_entries", { query, trash }),

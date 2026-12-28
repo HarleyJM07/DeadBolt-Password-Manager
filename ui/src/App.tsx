@@ -69,5 +69,5 @@ export default function App() {
   }
   if (status.mustChangePassword) return <ForcedNewPassword onDone={refresh} />;
   if (offerRecovery) return <RecoveryOffer onDone={() => setOfferRecovery(false)} />;
-  return <Main onLock={lock} onLockedElsewhere={refresh} />;
+  return <Main olderVersion={status.olderVersion} onLock={lock} onStatusChanged={refresh} />;
 }

@@ -263,3 +263,17 @@ test("deleting for good asks first, and Enter twice doesn't confirm", async () =
   await screen.findByText("Nothing here.");
   expect(backend.args("empty_trash")).toHaveLength(1);
 });
+
+test("an older version of the vault file is pointed out until it is accepted", async () => {
+  let olderVersion = true;
+  const backend = mockBackend({
+    ...MAIN_SCREEN,
+    app_status: () => status({ olderVersion }),
+    accept_older_version: () => void (olderVersion = false),
+  });
+  render(<App />);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/older version/);
+  await userEvent.click(screen.getByRole("button", { name: "Use this version" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(backend.args("accept_older_version")).toHaveLength(1);
+});

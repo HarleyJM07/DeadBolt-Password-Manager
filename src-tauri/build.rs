@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "unlock",
     "lock",
     "overwrite_vault_file",
+    "accept_older_version",
     "list_entries",
     "list_folders",
     "list_tags",

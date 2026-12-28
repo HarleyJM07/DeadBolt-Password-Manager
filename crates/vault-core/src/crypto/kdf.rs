@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use argon2::{Algorithm, Argon2, Version};
+use argon2::{Algorithm, Argon2, Block, Version};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use unicode_normalization::UnicodeNormalization;
@@ -216,9 +216,23 @@ pub fn derive_password_kek(
     )
     .map_err(|_| CryptoError::InvalidKdfParams("rejected by argon2"))?;
 
+    // Argon2's working memory, which the password's key can be computed
+    // from. Argon2 would allocate it by itself, but not wipe it.
+    let mut blocks = Vec::new();
+    blocks
+        .try_reserve_exact(argon_params.block_count())
+        .map_err(|_| CryptoError::Kdf)?;
+    blocks.resize(argon_params.block_count(), Block::new());
+    let mut memory = Zeroizing::new(blocks.into_boxed_slice());
+
     let mut kek = SecretKey::zeroed();
     Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
-        .hash_password_into(normalized.as_bytes(), salt.as_bytes(), kek.as_mut_bytes())
+        .hash_password_into_with_memory(
+            normalized.as_bytes(),
+            salt.as_bytes(),
+            kek.as_mut_bytes(),
+            &mut memory[..],
+        )
         .map_err(|_| CryptoError::Kdf)?;
     Ok(kek)
 }

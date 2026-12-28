@@ -8,6 +8,8 @@ export interface Status {
   vaultPath: string | null;
   /** Unlocked with the recovery key: a new master password must be set. */
   mustChangePassword: boolean;
+  /** The unlocked file is an older version than one seen on this computer before. */
+  olderVersion: boolean;
 }
 
 export interface EntrySummary {
@@ -228,6 +230,7 @@ export interface ApiError {
   kind:
     | "noVault"
     | "locked"
+    | "mustChangePassword"
     | "notFound"
     | "wrongPassword"
     | "wrongRecoveryKey"

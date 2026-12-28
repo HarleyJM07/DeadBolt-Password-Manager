@@ -6,6 +6,7 @@ mod commands;
 mod dto;
 mod error;
 mod files;
+mod history;
 mod instance;
 mod key_memory;
 mod navigation;
@@ -77,7 +78,14 @@ pub fn run() {
                 .app_local_data_dir()
                 .ok()
                 .map(|dir| dir.join("quick-unlock.json"));
-            app.manage(state::AppState::load(config_path, quick_unlock_path));
+            let history_path = quick_unlock_path
+                .as_ref()
+                .map(|p| p.with_file_name("history.json"));
+            app.manage(state::AppState::load(
+                config_path,
+                quick_unlock_path,
+                history_path,
+            ));
             app.manage(updates::Updates::default());
 
             let lock_path = app
@@ -144,6 +152,7 @@ pub fn run() {
             commands::unlock,
             commands::lock,
             commands::overwrite_vault_file,
+            commands::accept_older_version,
             commands::list_entries,
             commands::list_folders,
             commands::list_tags,
