@@ -5,6 +5,7 @@ import api from "./api.ts?raw";
 import build from "../../src-tauri/build.rs?raw";
 import lib from "../../src-tauri/src/lib.rs?raw";
 import capabilities from "../../src-tauri/capabilities/default.json";
+import config from "../../src-tauri/tauri.conf.json";
 
 const names = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].map((m) => m[1]).sort();
 
@@ -29,4 +30,9 @@ test("the capability file allows the same commands, plus only what is listed her
     "dialog:allow-open",
     "dialog:allow-save",
   ]);
+});
+
+test("the web view doesn't save what is typed into forms", () => {
+  // On by default, WebView2 would keep it unencrypted, outside the vault.
+  expect(config.app.windows.map((w) => w.generalAutofillEnabled)).toEqual([false]);
 });

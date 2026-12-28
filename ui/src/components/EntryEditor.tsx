@@ -263,7 +263,7 @@ export default function EntryEditor({
   };
 
   return (
-    <form className="editor" onSubmit={submit}>
+    <form className="editor" autoComplete="off" onSubmit={submit}>
       <header>
         <h2 ref={focusOnMount} tabIndex={-1}>
           {id ? "Edit item" : "New item"}

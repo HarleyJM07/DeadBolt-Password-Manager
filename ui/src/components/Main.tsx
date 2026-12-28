@@ -260,6 +260,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               <input
                 ref={search}
                 type="search"
+                autoComplete="off"
                 aria-label="Search"
                 placeholder="Search"
                 value={query}

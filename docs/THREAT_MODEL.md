@@ -93,6 +93,7 @@ The update check is the only network connection DeadBolt makes. It can be turned
 
 The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that is treated as less trusted than the Rust core:
 - It loads only DeadBolt's own bundled files, under a strict Content Security Policy (no remote content, no inline scripts). It has no file-system, shell or network access, only DeadBolt's own commands.
+- Its form autofill is turned off, so it doesn't save usernames, addresses and other text you type into entries outside the vault. (Up to version 0.3.1 it was left on, and WebView2 on Windows may have kept some of that text in its own profile folder.)
 - Lists and search results carry no secrets. A password, card number or similar reaches the web view only when you click to reveal it, and copying goes from Rust straight to the clipboard without passing through the web view.
 
 **Residual risks**
