@@ -62,6 +62,8 @@ pub fn run() {
     }
     key_memory::install();
     vault_core::store::set_file_creator(platform::create_private_file);
+    let mut context = tauri::generate_context!();
+    navigation::cut_off_network(context.config_mut());
     tauri::Builder::default()
         .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
@@ -196,7 +198,7 @@ pub fn run() {
             commands::check_for_updates,
             commands::install_update,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while starting the application")
         .run(|app, event| {
             // The timer that clears a copied secret ends with the process.

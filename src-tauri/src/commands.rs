@@ -821,13 +821,15 @@ pub async fn install_update(app: AppHandle) -> ApiResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{after_unlock, same_file};
+    use super::same_file;
 
     #[cfg(unix)]
     #[test]
     fn expired_trash_does_not_keep_a_read_only_vault_shut() {
         use std::os::unix::fs::PermissionsExt;
         use vault_core::UnlockedVault;
+
+        use super::after_unlock;
         use vault_core::crypto::KdfParams;
         use vault_core::model::{EntryContent, EntryKind, Login};
 

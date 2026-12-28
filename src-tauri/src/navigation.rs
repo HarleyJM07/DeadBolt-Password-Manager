@@ -3,7 +3,25 @@
 //! what it knows to any server by going to a URL that contains it.
 
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{Runtime, Url};
+use tauri::{Config, Runtime, Url};
+
+/// For WebView2, which may already have sent the request by the time a
+/// navigation is refused: Chromium can't find any host, not even by its IP
+/// address. The app's own page doesn't need one, since Tauri answers for it.
+///
+/// The first switch is wry's default, which setting any others replaces.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --host-resolver-rules=\"MAP * ^NOTFOUND\"";
+
+/// Keep the web view off the network altogether. Only does something on
+/// Windows, and not in development, where the page comes from a server.
+pub fn cut_off_network(config: &mut Config) {
+    if !tauri::is_dev() {
+        for window in &mut config.app.windows {
+            window.additional_browser_args = Some(BROWSER_ARGS.into());
+        }
+    }
+}
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("navigation")

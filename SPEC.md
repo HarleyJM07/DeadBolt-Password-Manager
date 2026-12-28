@@ -68,7 +68,7 @@ Update details:
 - Secret fields reach the UI only through an explicit `reveal_field(entry_id, field)` call, which the user triggers. The UI must drop the revealed value when it hides the field, navigates away, or the vault locks.
 - **Copy happens in Rust.** `copy_field(entry_id, field)` writes to the clipboard from the backend, so the secret never passes through JS.
 - Editing sends new secret values to Rust once, on save.
-- The webview can only navigate to the app's own page (`navigation.rs`); the CSP doesn't cover navigation, which could otherwise carry data out in a URL.
+- The webview can only navigate to the app's own page (`navigation.rs`); the CSP doesn't cover navigation, which could otherwise carry data out in a URL. WebView2 may send the request before it hears that a navigation is refused, so on Windows it is also started without a way to find any host (`--host-resolver-rules`).
 - File dialogs are opened by Rust (`files.rs`), which keeps the chosen path for the command it was chosen for. The webview only gets the path to show it; no command takes one from it.
 - Tauri configuration: a strict CSP, no remote content, a minimal capability allowlist, no shell or fs plugins exposed to the webview, and devtools disabled in release builds.
 
