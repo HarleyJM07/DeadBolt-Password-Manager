@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 use vault_core::crypto::{KdfParams, RecoveryKey};
 use vault_core::format::FormatError;
@@ -17,6 +17,7 @@ use vault_core::secret::SecretString;
 use vault_core::{UnlockedVault, generator, unix_now};
 use zeroize::Zeroizing;
 
+use crate::LOCKED_EVENT;
 use crate::dto::{
     EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus, Settings, Status,
     UnlockCost, VaultState, keystore_kind_name,
@@ -24,7 +25,7 @@ use crate::dto::{
 use crate::error::{ApiError, ApiResult};
 use crate::password;
 use crate::quick_unlock;
-use crate::state::{AppState, UnlockMethod};
+use crate::state::{AppState, UnlockMethod, UnlockTicket};
 use crate::updates;
 
 async fn blocking<T: Send + 'static>(
@@ -44,11 +45,48 @@ fn calibrate(target: Duration) -> ApiResult<KdfParams> {
 }
 
 /// Purge Trash older than the retention period right after unlocking.
-fn after_unlock(mut session: UnlockedVault) -> ApiResult<UnlockedVault> {
+fn after_unlock(mut session: UnlockedVault) -> UnlockedVault {
     if session.vault_mut().purge_expired_trash(unix_now()) > 0 {
-        session.save()?;
+        // Best effort: a vault on a full or read-only disk must still open.
+        // The purge is saved with the next change, or done again next time.
+        let _ = session.save();
     }
-    Ok(session)
+    session
+}
+
+/// Install a freshly unlocked session. If the vault was locked while it was
+/// being opened, tell the UI, which may not be on the unlock screen.
+fn finish_unlock(
+    app: &AppHandle,
+    session: UnlockedVault,
+    method: UnlockMethod,
+    ticket: UnlockTicket,
+) -> ApiResult<()> {
+    let result = app.state::<AppState>().set_session(session, method, ticket);
+    if matches!(result, Err(ApiError::LockedMeanwhile)) {
+        let _ = app.emit(LOCKED_EVENT, "locked-meanwhile");
+    }
+    result
+}
+
+/// Run `f` on the unlocked vault, for things that need the master password.
+/// `f` checks it; wrong ones count towards the same throttle as unlocking.
+async fn with_password<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    let app = app.clone();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let path = state.with_session(|s| Ok(s.path().to_path_buf()))?;
+        // Holds the state lock for the KDF runs (about a second each), but
+        // not for the throttle's wait; other commands wait rather than see a
+        // half-changed vault.
+        state
+            .password_throttle
+            .attempt(&path, || state.with_session(f))
+    })
+    .await
 }
 
 // ---- vault lifecycle ---------------------------------------------------------
@@ -80,6 +118,7 @@ pub async fn create_vault(
 ) -> ApiResult<()> {
     password::check_new(&password, accept_weak)?;
     let state = app.state::<AppState>();
+    let ticket = state.unlock_ticket();
     let backups = state.config().backup_count;
     let session = blocking(move || {
         let kdf = calibrate(KdfParams::DEFAULT_TARGET)?;
@@ -91,41 +130,40 @@ pub async fn create_vault(
         )?)
     })
     .await?;
-    state.set_session(session, UnlockMethod::Password)
+    finish_unlock(&app, session, UnlockMethod::Password, ticket)
 }
 
 #[tauri::command]
 pub async fn open_vault(app: AppHandle, path: PathBuf, password: SecretString) -> ApiResult<()> {
-    let state = app.state::<AppState>();
-    let backups = state.config().backup_count;
-    let session = open_with_password(&app, path, password, backups).await?;
-    state.set_session(session, UnlockMethod::Password)
+    unlock_with_password(&app, path, password).await
 }
 
 #[tauri::command]
 pub async fn unlock(app: AppHandle, password: SecretString) -> ApiResult<()> {
     let state = app.state::<AppState>();
-    let config = state.config();
-    let path = config.last_vault_path.ok_or(ApiError::NoVault)?;
-    let backups = config.backup_count;
-    let session = open_with_password(&app, path, password, backups).await?;
-    state.set_session(session, UnlockMethod::Password)
+    let path = state.config().last_vault_path.ok_or(ApiError::NoVault)?;
+    unlock_with_password(&app, path, password).await
 }
 
 /// Every master-password unlock goes through the wrong-password throttle.
-async fn open_with_password(
+async fn unlock_with_password(
     app: &AppHandle,
     path: PathBuf,
     password: SecretString,
-    backups: usize,
-) -> ApiResult<UnlockedVault> {
-    let app = app.clone();
-    blocking(move || {
-        app.state::<AppState>()
-            .password_throttle
-            .attempt(|| after_unlock(UnlockedVault::open(path, password.expose(), backups)?))
+) -> ApiResult<()> {
+    let state = app.state::<AppState>();
+    let ticket = state.unlock_ticket();
+    let backups = state.config().backup_count;
+    let handle = app.clone();
+    let session = blocking(move || {
+        let state = handle.state::<AppState>();
+        state.password_throttle.attempt(&path, || {
+            let session = UnlockedVault::open(&path, password.expose(), backups)?;
+            Ok(after_unlock(session))
+        })
     })
-    .await
+    .await?;
+    finish_unlock(app, session, UnlockMethod::Password, ticket)
 }
 
 #[tauri::command]
@@ -367,12 +405,16 @@ pub async fn quick_unlock_status(app: AppHandle) -> QuickUnlockStatus {
     }
 }
 
-/// Turn on quick unlock for the unlocked vault. Shows the OS prompt
-/// (Windows Hello; on Linux, maybe a keyring unlock).
+/// Turn on quick unlock for the unlocked vault. Needs the master password,
+/// then shows the OS prompt (Windows Hello; on Linux, maybe a keyring unlock).
 #[tauri::command]
-pub async fn enable_quick_unlock(app: AppHandle) -> ApiResult<()> {
+pub async fn enable_quick_unlock(app: AppHandle, password: SecretString) -> ApiResult<()> {
     let state = app.state::<AppState>();
-    let vault_id = state.with_session(|s| Ok(quick_unlock::vault_id(s.header())))?;
+    let vault_id = with_password(&app, move |s| {
+        s.check_password(password.expose())?;
+        Ok(quick_unlock::vault_id(s.header()))
+    })
+    .await?;
     let secret = platform::keystore::create(&vault_id).await?;
     // The vault may have locked while the prompt was open.
     let wrap = state.with_session(|s| Ok(s.quick_unlock_wrap(&secret)?));
@@ -399,6 +441,7 @@ pub async fn disable_quick_unlock(app: AppHandle) -> ApiResult<()> {
 #[tauri::command]
 pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
     let state = app.state::<AppState>();
+    let ticket = state.unlock_ticket();
     let plan = match state.quick_unlock_plan() {
         Ok(plan) => plan,
         Err((error, stale)) => {
@@ -412,15 +455,14 @@ pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
         let secret = platform::keystore::get(&plan.vault_id).await?;
         let (path, wrap, backups) = (plan.path.clone(), plan.wrap.clone(), plan.backups);
         blocking(move || {
-            after_unlock(UnlockedVault::open_with_quick_unlock(
-                path, &secret, &wrap, backups,
-            )?)
+            let session = UnlockedVault::open_with_quick_unlock(path, &secret, &wrap, backups)?;
+            Ok(after_unlock(session))
         })
         .await
     }
     .await;
     match result {
-        Ok(session) => state.set_session(session, UnlockMethod::QuickUnlock),
+        Ok(session) => finish_unlock(&app, session, UnlockMethod::QuickUnlock, ticket),
         Err(e) => {
             // The keystore secret or the wrap no longer fit (password
             // changed, keyring item deleted): turn quick unlock off.
@@ -456,10 +498,18 @@ fn show_once(key: &RecoveryKey) -> SecretString {
     SecretString::new(key.display().to_string())
 }
 
-/// Create the vault's first recovery key.
+/// Create the vault's first recovery key. Needs the master password, since
+/// the key gives lasting access.
 #[tauri::command]
-pub fn create_recovery_key(state: State<'_, AppState>) -> ApiResult<SecretString> {
-    state.with_session(|s| Ok(show_once(&s.create_recovery_key()?)))
+pub async fn create_recovery_key(
+    app: AppHandle,
+    password: SecretString,
+) -> ApiResult<SecretString> {
+    with_password(&app, move |s| {
+        s.check_password(password.expose())?;
+        Ok(show_once(&s.create_recovery_key()?))
+    })
+    .await
 }
 
 /// Replace the recovery key. Needs the master password, since the whole
@@ -487,14 +537,9 @@ async fn rekey<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T> + Send + 'static,
 ) -> ApiResult<T> {
-    let handle = app.clone();
-    let (result, vault_id) = blocking(move || {
-        // Holds the state lock for the KDF runs (about a second each); other
-        // commands wait rather than see a half-changed vault.
-        handle.state::<AppState>().with_session(|s| {
-            let result = f(s)?;
-            Ok((result, quick_unlock::vault_id(s.header())))
-        })
+    let (result, vault_id) = with_password(app, move |s| {
+        let result = f(s)?;
+        Ok((result, quick_unlock::vault_id(s.header())))
     })
     .await?;
     app.state::<AppState>().password_changed(&vault_id);
@@ -512,16 +557,19 @@ pub fn delete_backups(state: State<'_, AppState>) -> ApiResult<usize> {
 #[tauri::command]
 pub async fn unlock_with_recovery_key(app: AppHandle, recovery_key: SecretString) -> ApiResult<()> {
     let state = app.state::<AppState>();
+    let ticket = state.unlock_ticket();
     let config = state.config();
     let path = config.last_vault_path.ok_or(ApiError::NoVault)?;
     let key =
         RecoveryKey::parse(recovery_key.expose()).map_err(|e| ApiError::Invalid(e.to_string()))?;
     drop(recovery_key);
     let backups = config.backup_count;
-    let session =
-        blocking(move || after_unlock(UnlockedVault::open_with_recovery_key(path, &key, backups)?))
-            .await?;
-    state.set_session(session, UnlockMethod::RecoveryKey)
+    let session = blocking(move || {
+        let session = UnlockedVault::open_with_recovery_key(path, &key, backups)?;
+        Ok(after_unlock(session))
+    })
+    .await?;
+    finish_unlock(&app, session, UnlockMethod::RecoveryKey, ticket)
 }
 
 /// Change the master password. Needs the current one, except right after
@@ -582,16 +630,13 @@ pub async fn set_unlock_cost(
     if !state.is_unlocked() {
         return Err(ApiError::Locked);
     }
-    let handle = app.clone();
-    let (cost, changed_vault) = blocking(move || {
-        let kdf = calibrate(Duration::from_secs(seconds))?;
-        // Checks the password and re-keys under one lock, so the password
-        // can't change in between.
-        handle.state::<AppState>().with_session(|s| {
-            let changed = s.change_kdf(password.expose(), kdf)?;
-            let id = changed.then(|| quick_unlock::vault_id(s.header()));
-            Ok((UnlockCost::from(&s.header().kdf), id))
-        })
+    let kdf = blocking(move || calibrate(Duration::from_secs(seconds))).await?;
+    // Checks the password and re-keys under one lock, so the password can't
+    // change in between.
+    let (cost, changed_vault) = with_password(&app, move |s| {
+        let changed = s.change_kdf(password.expose(), kdf)?;
+        let id = changed.then(|| quick_unlock::vault_id(s.header()));
+        Ok((UnlockCost::from(&s.header().kdf), id))
     })
     .await?;
     if let Some(vault_id) = changed_vault {
@@ -651,22 +696,25 @@ pub fn import_cancel(state: State<'_, AppState>) {
 // ---- encrypted backup export (SPEC.md §8) ------------------------------------------
 
 /// Write an encrypted copy of the vault, protected by `password` only.
+/// Needs the `master` password: the copy opens without it from then on.
 /// `path` comes from the save dialog, which has already confirmed
 /// replacing an existing file.
 #[tauri::command]
 pub async fn export_backup(
     app: AppHandle,
     path: PathBuf,
+    master: SecretString,
     password: SecretString,
     accept_weak: bool,
 ) -> ApiResult<()> {
-    let state = app.state::<AppState>();
     password::check_new(&password, accept_weak)?;
     // A snapshot, so the state lock isn't held during the KDF runs.
-    let (vault, open_path, kdf) = state.with_session(|s| {
+    let (vault, open_path, kdf) = with_password(&app, move |s| {
+        s.check_password(master.expose())?;
         let kdf = s.header().kdf.at_least_default();
         Ok((s.vault().clone(), s.path().to_path_buf(), kdf))
-    })?;
+    })
+    .await?;
     if same_file(&path, &open_path) {
         return Err(ApiError::Invalid(
             "Choose a different file: that's the vault you have open.".into(),
@@ -724,7 +772,31 @@ pub async fn install_update(app: AppHandle) -> ApiResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::same_file;
+    use super::{after_unlock, same_file};
+
+    #[cfg(unix)]
+    #[test]
+    fn expired_trash_does_not_keep_a_read_only_vault_shut() {
+        use std::os::unix::fs::PermissionsExt;
+        use vault_core::UnlockedVault;
+        use vault_core::crypto::KdfParams;
+        use vault_core::model::{EntryContent, EntryKind, Login};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let mut v = UnlockedVault::create(&path, "pw", kdf, 0).unwrap();
+        let content = EntryContent::new("Old", EntryKind::Login(Login::default()));
+        let id = v.vault_mut().add_entry(content, None, vec![], 0).unwrap();
+        v.vault_mut().trash_entry(id, 1).unwrap();
+        v.save().unwrap();
+
+        let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+        let opened = after_unlock(UnlockedVault::open(&path, "pw", 0).unwrap());
+        mode(0o700).unwrap();
+        assert!(opened.vault().trash_summaries().is_empty());
+    }
 
     #[test]
     fn same_file_sees_through_dot_dot_and_missing_files() {

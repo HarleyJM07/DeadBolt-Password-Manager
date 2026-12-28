@@ -43,10 +43,14 @@ pub struct KdfParams {
 impl KdfParams {
     /// 64 MiB: the floor from SPEC.md §4.
     pub const MIN_M_COST_KIB: u32 = 64 * 1024;
-    /// 2 GiB: refuse headers that would exhaust memory.
-    pub const MAX_M_COST_KIB: u32 = 2 * 1024 * 1024;
+    /// 1 GiB: refuse headers that would exhaust memory. Twice the most
+    /// that DeadBolt itself has ever chosen.
+    pub const MAX_M_COST_KIB: u32 = 1024 * 1024;
     pub const MIN_T_COST: u32 = 2;
     pub const MAX_T_COST: u32 = 64;
+    /// Bound on memory × passes, which is what the time depends on: the most
+    /// that calibration can choose (512 MiB, 64 passes).
+    const MAX_WORK_KIB: u64 = 512 * 1024 * 64;
     pub const MIN_P_COST: u32 = 1;
     pub const MAX_P_COST: u32 = 16;
 
@@ -59,6 +63,9 @@ impl KdfParams {
         }
         if !(Self::MIN_P_COST..=Self::MAX_P_COST).contains(&p_cost) {
             return Err(CryptoError::InvalidKdfParams("parallelism out of range"));
+        }
+        if u64::from(m_cost_kib) * u64::from(t_cost) > Self::MAX_WORK_KIB {
+            return Err(CryptoError::InvalidKdfParams("total cost out of range"));
         }
         Ok(Self {
             m_cost_kib,

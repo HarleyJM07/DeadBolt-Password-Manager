@@ -2,6 +2,8 @@
 //! handling"). It only slows guessing through the app: someone with a copy
 //! of the file can attack it offline, which Argon2 is there for.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,20 +30,25 @@ struct Failures {
     next_try: Option<Instant>,
 }
 
+/// Failures are counted per vault file, so that opening another vault, whose
+/// password is known, doesn't reset them.
 #[derive(Debug, Default)]
 pub struct PasswordThrottle {
-    failures: Mutex<Failures>,
+    failures: Mutex<HashMap<PathBuf, Failures>>,
 }
 
 impl PasswordThrottle {
-    /// Run one master-password attempt: wait out the delay from earlier
+    /// Run one master-password attempt on the vault at `vault`: wait out the delay from earlier
     /// failures, run `attempt`, and record whether the password was wrong.
     /// Attempts run one at a time, so parallel calls can't skip the wait.
-    /// Call from a blocking thread.
-    pub fn attempt<T>(&self, attempt: impl FnOnce() -> ApiResult<T>) -> ApiResult<T> {
-        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(wait) = failures
-            .next_try
+    /// Call from a blocking thread, without holding the state lock, or the
+    /// vault couldn't be locked during the wait.
+    pub fn attempt<T>(&self, vault: &Path, attempt: impl FnOnce() -> ApiResult<T>) -> ApiResult<T> {
+        let vault = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+        let mut all = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(wait) = all
+            .get(&vault)
+            .and_then(|f| f.next_try)
             .and_then(|t| t.checked_duration_since(Instant::now()))
         {
             thread::sleep(wait);
@@ -49,10 +56,13 @@ impl PasswordThrottle {
         let result = attempt();
         match &result {
             Err(ApiError::Vault(vault_core::Error::WrongPassword)) => {
+                let failures = all.entry(vault).or_default();
                 failures.count = failures.count.saturating_add(1);
                 failures.next_try = Some(Instant::now() + delay_after(failures.count));
             }
-            Ok(_) => *failures = Failures::default(),
+            Ok(_) => {
+                all.remove(&vault);
+            }
             // Missing file, I/O and the like say nothing about the password.
             Err(_) => {}
         }
@@ -74,21 +84,25 @@ mod tests {
     #[test]
     fn waits_after_failures_and_resets_on_success() {
         let throttle = PasswordThrottle::default();
+        let (vault, other) = (Path::new("a.vault"), Path::new("b.vault"));
         let wrong = || -> ApiResult<()> { Err(vault_core::Error::WrongPassword.into()) };
         for _ in 0..4 {
-            assert!(throttle.attempt(wrong).is_err());
+            assert!(throttle.attempt(vault, wrong).is_err());
         }
-        // Four failures: the next try waits 2 s.
+        // Another vault isn't affected, and doesn't reset the count.
         let started = Instant::now();
-        throttle.attempt(|| Ok(())).unwrap();
+        throttle.attempt(other, || Ok(())).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        // Four failures: the next try waits 2 s.
+        throttle.attempt(vault, || Ok(())).unwrap();
         assert!(started.elapsed() >= Duration::from_millis(1900));
 
         // Success reset it, and other errors don't count.
         for _ in 0..10 {
-            let _ = throttle.attempt(|| -> ApiResult<()> { Err(ApiError::NoVault) });
+            let _ = throttle.attempt(vault, || -> ApiResult<()> { Err(ApiError::NoVault) });
         }
         let started = Instant::now();
-        let _ = throttle.attempt(wrong);
+        let _ = throttle.attempt(vault, wrong);
         assert!(started.elapsed() < Duration::from_millis(100));
     }
 }

@@ -84,7 +84,7 @@ The update check is the only network connection DeadBolt makes. It can be turned
 ## 4. Hostile files
 
 **Protections**
-- The vault parser bounds-checks everything before using it: Argon2 settings from a header are limited (64 MiB–2 GiB memory, 2–64 passes, 1–16 lanes), so a crafted file can't exhaust memory or CPU. Unknown versions and header fields are rejected. The parser is fuzzed and covered by test vectors.
+- The vault parser bounds-checks everything before using it: Argon2 settings from a header are limited (64 MiB–1 GiB memory, 2–64 passes, at most 32 GiB of memory × passes, 1–16 lanes) and files over 256 MiB are refused, so a crafted file can use at most 1 GiB and about half a minute per attempt to open it. An attempt can't be cancelled. Unknown versions and header fields are rejected. The parser is fuzzed and covered by test vectors.
 - Nothing in a header is trusted until the file decrypts with your key.
 - Bitwarden imports are parsed in Rust with a 64 MiB limit, fuzzed, and staged: nothing is added until you confirm the preview. Parse errors give a line and column only, never the file's text. Exports with absurdly many or deeply nested folders are refused, and checking a vault's folders takes time proportional to their number.
 - Imported text is shown as text; the UI never renders vault data as HTML.
@@ -104,12 +104,13 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 - Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard, messages between the web view and Rust, the password strength estimator) can't be wiped.
 - **Swap and hibernation**: the vault key and the keys that wrap it are locked into RAM, so the OS doesn't write them to swap (unless it refuses the lock, in which case DeadBolt carries on without). Decrypted entries, the master password while it is being checked, and the web view's memory are **not** locked and may reach swap. Hibernation writes all of RAM to disk, locked or not; DeadBolt locks the vault first, but can't wipe the web view's memory. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
 - **Windows crash reports**: DeadBolt asks Windows to leave heap memory out of crash reports. An administrator can still set up full crash dumps, and then a crash while unlocked could write secrets to disk.
-- **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock or exit, if it still holds what DeadBolt copied; not if DeadBolt crashes or is killed first). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, a clipboard manager may keep its own history of copied passwords; DeadBolt can't stop that. Turn off history in your clipboard manager or exclude DeadBolt from it.
+- **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock or exit, if it still holds what DeadBolt copied; not if DeadBolt crashes or is killed first). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, copies are marked as passwords, which KDE's and some other clipboard managers follow by not recording them; others may keep them in their history. If yours does, turn its history off or exclude DeadBolt from it.
 
 ## Locking
 
-- The vault locks after a period of inactivity (5 minutes by default), when the session or screen locks, and before the computer sleeps. Locking drops the decrypted vault and clears the clipboard if it still holds a copied secret.
-- After three wrong master passwords in a row, each further try waits longer (1 s, 2 s, 4 s, … up to 30 s). This only slows guessing through the app; someone with a copy of the file isn't affected (see case 1).
+- The vault locks after a period of inactivity (5 minutes by default), when the session or screen locks, and before the computer sleeps. On Linux, sleep is held off briefly until that is done; without systemd-logind, only the inactivity lock works. Locking drops the decrypted vault and clears the clipboard if it still holds a copied secret.
+- After three wrong master passwords in a row, each further try waits longer (1 s, 2 s, 4 s, … up to 30 s). This is counted per vault file and starts again when DeadBolt restarts. It only slows guessing through the app; someone with a copy of the file isn't affected (see case 1).
+- Creating, replacing or removing the recovery key, turning on quick unlock and exporting a backup ask for the master password, so brief access to an unlocked vault doesn't give lasting access. It still shows every password in it.
 - Only one copy of DeadBolt runs at a time.
 
 ## Quick unlock

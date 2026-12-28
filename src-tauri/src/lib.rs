@@ -26,6 +26,10 @@ pub const LOCKED_EVENT: &str = "vault-locked";
 /// configured timeout.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Wait before watching for OS events again after that failed (D-Bus
+/// restarted, no logind).
+const WATCH_RETRY: Duration = Duration::from_secs(30);
+
 /// A second copy was started: hide its window, say so, and quit before it
 /// starts any background work.
 fn already_running(app: &tauri::AppHandle) {
@@ -106,16 +110,25 @@ pub fn run() {
             // idle auto-lock still applies.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let _ = platform::watch(move |event| {
-                    if handle.state::<state::AppState>().lock() {
-                        let reason = match event {
-                            platform::OsEvent::SessionLocked => "session-locked",
-                            platform::OsEvent::Suspending => "suspending",
-                        };
-                        let _ = handle.emit(LOCKED_EVENT, reason);
+                loop {
+                    let handle = handle.clone();
+                    let watch = platform::watch(move |event| {
+                        if handle.state::<state::AppState>().lock() {
+                            let reason = match event {
+                                platform::OsEvent::SessionLocked => "session-locked",
+                                platform::OsEvent::Suspending => "suspending",
+                            };
+                            let _ = handle.emit(LOCKED_EVENT, reason);
+                        }
+                    });
+                    // Ok: it carries on by itself (Windows).
+                    if watch.await.is_ok() {
+                        break;
                     }
-                })
-                .await;
+                    // On a blocking thread, since tokio isn't a dependency here.
+                    let _ =
+                        tauri::async_runtime::spawn_blocking(|| thread::sleep(WATCH_RETRY)).await;
+                }
             });
             Ok(())
         })

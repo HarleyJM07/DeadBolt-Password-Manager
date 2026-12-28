@@ -95,6 +95,8 @@ struct Inner {
     config: AppConfig,
     config_path: Option<PathBuf>,
     session: Option<UnlockedVault>,
+    /// How many times the vault was locked: see [`UnlockTicket`].
+    locks: u64,
     quick_unlock: Records,
     /// The vault (hex ID) unlocked with its master password during this
     /// run. Quick unlock only works for it: the password is always needed
@@ -115,6 +117,12 @@ pub enum UnlockMethod {
     QuickUnlock,
     RecoveryKey,
 }
+
+/// Taken when an unlock starts, which can be many seconds before it is done.
+/// If the vault is locked in between, there is no session to drop yet, so
+/// [`AppState::set_session`] refuses the outdated ticket instead.
+#[derive(Debug, Clone, Copy)]
+pub struct UnlockTicket(u64);
 
 /// Everything needed to try quick unlock, gathered under the state lock.
 #[derive(Debug)]
@@ -137,6 +145,7 @@ impl AppState {
                 config,
                 config_path,
                 session: None,
+                locks: 0,
                 quick_unlock: Records::load(quick_unlock_path),
                 password_unlocked: None,
                 must_change_password: false,
@@ -177,12 +186,29 @@ impl AppState {
         self.lock_inner().session.is_some()
     }
 
+    /// Call before starting to unlock.
+    pub fn unlock_ticket(&self) -> UnlockTicket {
+        UnlockTicket(self.lock_inner().locks)
+    }
+
     /// Install an unlocked session and remember its path for next time.
-    pub fn set_session(&self, session: UnlockedVault, method: UnlockMethod) -> ApiResult<()> {
+    /// Fails, dropping the session, if the vault was locked since `ticket`.
+    pub fn set_session(
+        &self,
+        session: UnlockedVault,
+        method: UnlockMethod,
+        ticket: UnlockTicket,
+    ) -> ApiResult<()> {
         self.touch();
         let path = session.path().to_path_buf();
         {
             let mut inner = self.lock_inner();
+            if inner.locks != ticket.0 {
+                drop(inner);
+                // Still remembered: it may be a vault that was just created.
+                self.update_config(|c| c.last_vault_path = Some(path))?;
+                return Err(ApiError::LockedMeanwhile);
+            }
             if method == UnlockMethod::Password {
                 let id = quick_unlock::vault_id(session.header());
                 // Restarts the expiry clock. Failing to save that only
@@ -201,7 +227,7 @@ impl AppState {
     /// whether a vault was unlocked.
     pub fn lock(&self) -> bool {
         let was_unlocked = self.drop_session();
-        self.clipboard.clear_if_ours(None);
+        self.clipboard.clear(None);
         was_unlocked
     }
 
@@ -214,6 +240,7 @@ impl AppState {
 
     fn drop_session(&self) -> bool {
         let mut inner = self.lock_inner();
+        inner.locks += 1;
         inner.pending_import = None;
         inner.session.take().is_some()
     }
@@ -419,9 +446,38 @@ mod tests {
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
         let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
         let state = AppState::load(None, None);
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state.lock_before_exit();
         assert!(!state.is_unlocked());
+    }
+
+    #[test]
+    fn locking_during_an_unlock_wins() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let state = AppState::load(None, None);
+        let ticket = state.unlock_ticket();
+        let session = UnlockedVault::create(&path, "pw", kdf, 0).unwrap();
+        assert!(!state.lock(), "nothing to drop yet");
+        assert!(matches!(
+            state.set_session(session, UnlockMethod::Password, ticket),
+            Err(ApiError::LockedMeanwhile)
+        ));
+        assert!(!state.is_unlocked());
+        assert_eq!(state.config().last_vault_path.as_ref(), Some(&path));
+
+        let session = UnlockedVault::open(&path, "pw", 0).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
+        assert!(state.is_unlocked());
+    }
+
+    /// Install a session with a fresh ticket.
+    fn unlocked(state: &AppState, session: UnlockedVault, method: UnlockMethod) {
+        let ticket = state.unlock_ticket();
+        state.set_session(session, method, ticket).unwrap();
     }
 
     fn make_idle(state: &AppState) {
@@ -442,7 +498,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
         let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert!(!state.lock_if_idle(), "just unlocked counts as activity");
 
         state.update_config(|c| c.auto_lock_minutes = 0).unwrap();
@@ -478,7 +534,7 @@ mod tests {
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         let id = quick_unlock::vault_id(session.header());
         let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state
             .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
             .unwrap();
@@ -499,7 +555,7 @@ mod tests {
         assert!(state.quick_unlock_enabled(&id));
         assert!(not_ready(&state));
         let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state.lock();
         assert!(state.quick_unlock_plan().is_ok());
 
@@ -532,7 +588,7 @@ mod tests {
         let key = session.create_recovery_key().unwrap();
         let id = quick_unlock::vault_id(session.header());
         let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state
             .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
             .unwrap();
@@ -545,9 +601,7 @@ mod tests {
             .update_config(|c| c.last_vault_path = Some(vault.clone()))
             .unwrap();
         let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
-        state
-            .set_session(session, UnlockMethod::RecoveryKey)
-            .unwrap();
+        unlocked(&state, session, UnlockMethod::RecoveryKey);
         assert!(state.must_change_password());
         state.lock();
         assert!(
@@ -560,9 +614,7 @@ mod tests {
         );
 
         let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
-        state
-            .set_session(session, UnlockMethod::RecoveryKey)
-            .unwrap();
+        unlocked(&state, session, UnlockMethod::RecoveryKey);
         state.password_changed(&id);
         assert!(!state.must_change_password());
         assert!(!state.quick_unlock_enabled(&id), "quick unlock dropped");
@@ -587,11 +639,11 @@ mod tests {
         ));
 
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert_eq!(state.stage_import(plan()).unwrap().logins, 1);
         state.lock();
         let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert!(
             state.commit_import().is_err(),
             "locking dropped the staged import"

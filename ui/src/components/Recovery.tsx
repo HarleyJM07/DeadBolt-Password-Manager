@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage, isApiError } from "../api";
 import { focusOnMount, invalid } from "./a11y";
+import ConfirmPassword from "./ConfirmPassword";
 import { PasswordStrength, useNewPassword } from "./strength";
 
 /**
@@ -44,15 +45,6 @@ export function RecoveryKeyView({ recoveryKey, onDone }: { recoveryKey: string; 
 /** Right after creating a vault (SPEC.md §9): offer a recovery key. */
 export function RecoveryOffer({ onDone }: { onDone: () => void }) {
   const [key, setKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const create = async () => {
-    try {
-      setKey(await api.createRecoveryKey());
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
 
   return (
     <main className="center-screen">
@@ -68,15 +60,12 @@ export function RecoveryOffer({ onDone }: { onDone: () => void }) {
               If you forget your master password, a recovery key is the only way back into your vault.
               Without one, a forgotten password means the vault is lost for good.
             </p>
-            {error && <p className="error" role="alert">{error}</p>}
-            <div className="row end">
-              <button type="button" className="link" onClick={onDone}>
-                Skip for now
-              </button>
-              <button type="button" className="primary" onClick={create}>
-                Create recovery key
-              </button>
-            </div>
+            <ConfirmPassword
+              submitLabel="Create recovery key"
+              cancelLabel="Skip for now"
+              onSubmit={async (password) => setKey(await api.createRecoveryKey(password))}
+              onCancel={onDone}
+            />
             <p className="hint muted">You can also create one later in Settings.</p>
           </>
         )}

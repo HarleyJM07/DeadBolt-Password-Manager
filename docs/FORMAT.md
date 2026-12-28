@@ -37,7 +37,7 @@ Unknown keys are rejected. Byte fields are CBOR byte strings (major type 2).
 }
 ```
 
-The header is read **before** authentication, which is unavoidable because it holds the KDF inputs. KDF bounds are enforced so a crafted file can't exhaust memory or CPU. Header contents are trusted only after the payload decrypts successfully.
+The header is read **before** authentication, which is unavoidable because it holds the KDF inputs. KDF bounds (m 64 MiB–1 GiB, t 2–64, m × t at most 32 GiB, p 1–16) are enforced so a crafted file can't exhaust memory or CPU. Files over 256 MiB are refused. Header contents are trusted only after the payload decrypts successfully.
 
 ## Keys
 

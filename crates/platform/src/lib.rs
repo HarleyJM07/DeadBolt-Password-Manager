@@ -31,8 +31,9 @@ pub struct PlatformError(String);
 
 /// Watch for [`OsEvent`]s and call `on_event` for each.
 ///
-/// - Linux: listens to systemd-logind over D-Bus. The returned future does
-///   the watching and only finishes if that fails; run it on a tokio
+/// - Linux: listens to systemd-logind over D-Bus, and has it hold off sleep
+///   until `on_event` returns. The returned future does the watching and
+///   only finishes, with an error, if that fails; run it on a tokio
 ///   runtime (zbus uses the ambient one).
 /// - Windows: runs a hidden notification window on its own thread; the
 ///   future finishes once that thread has started.

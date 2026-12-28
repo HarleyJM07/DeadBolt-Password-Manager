@@ -51,8 +51,10 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
     { path: "/home/me/passwords.vault", password: "short but longer", acceptWeak: false },
   ]);
 
-  await user.click(await screen.findByRole("button", { name: "Create recovery key" }));
+  await user.type(await screen.findByLabelText("Master password"), "short but longer");
+  await user.click(screen.getByRole("button", { name: "Create recovery key" }));
   await screen.findByText("AAAA-BBBB-CCCC");
+  expect(backend.args("create_recovery_key")).toEqual([{ password: "short but longer" }]);
   const done = screen.getByRole("button", { name: "Done" });
   expect(done).toHaveProperty("disabled", true);
   await user.click(screen.getByRole("checkbox"));

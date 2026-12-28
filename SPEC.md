@@ -91,7 +91,7 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
   - Changing only the unlock time, or adding the first recovery key, revokes nothing and keeps the VK.
 - Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce, using a per-kind AAD label (`pwm/v1/wrap/password`, `…/recovery`, `…/quick-unlock`) so a wrap made for one kind can't be used as another.
 - The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
-- KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
+- KDF parameters read from a header are bounds-checked before use (m 64 MiB–1 GiB, t 2–64, m × t at most 32 GiB, p 1–16), so a crafted file can't exhaust memory or keep the CPU busy for more than about half a minute. DeadBolt itself never picks more than 512 MiB. (Up to 0.3.1 the limit was 2 GiB with any t.) Vault files over 256 MiB are neither read nor written.
 - **Default Argon2id parameters:** m = 256 MiB, t = 3, p = 4. They are stored in the header, so they can change later without a format change, with a floor of m = 64 MiB and t = 2.
 - **Calibration:** creating a vault measures the machine and picks parameters that take about 1 s to unlock.
   - It only raises the cost, never below the defaults, even where those take longer than the target: attackers don't use the user's machine, so a slow or busy one must not produce a weaker vault.
@@ -133,15 +133,17 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - Windows Hello was checked by hand on Windows before v0.1.0 (from the CI-built MSI), along with locking on Win+L and sleep, and clipboard-history exclusion. There are no automated tests for these.
 3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. A recovery unlock doesn't enable quick unlock.
 - **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password, and replaces the recovery key if there is one (§4).
+- **Lasting access needs the master password**, not just an unlocked vault: creating, replacing or removing the recovery key, turning on quick unlock, and exporting a backup all ask for it. The backend checks it.
 
 ### Wrong-password handling
-- No lockout, because the file is local and an attacker would copy it anyway. The backend adds a growing wait before each master-password attempt after three wrong ones in a row (1 s, 2 s, 4 s, … capped at 30 s; reset by a success). Attempts run one at a time, so the webview can't skip the wait by sending several at once. It only slows guessing through the app.
+- No lockout, because the file is local and an attacker would copy it anyway. The backend adds a growing wait before each master-password attempt after three wrong ones in a row (1 s, 2 s, 4 s, … capped at 30 s; reset by a success). Attempts run one at a time, so the webview can't skip the wait by sending several at once. Failures are counted per vault file until the app exits, and everywhere the master password is asked for, Settings included. It only slows guessing through the app.
 
 ### Auto-lock
+- If the vault is locked while an unlock is still running, the unlock is discarded.
 - After an idle timeout. The default is 5 minutes, configurable from 1 to 60 minutes or off. "Idle" means no keyboard or mouse activity in the app's window (reported to Rust at most every 20 s) and no IPC calls. Idle time is measured on both the monotonic and the wall clock, because on Linux the monotonic clock stops while suspended.
 - When the OS locks the screen, suspends or hibernates.
   - Windows: a hidden top-level window gets `WM_WTSSESSION_CHANGE`/`WTS_SESSION_LOCK` (via `WTSRegisterSessionNotification`) and `WM_POWERBROADCAST`/`PBT_APMSUSPEND`. Modern Standby sends no suspend message; the session locks when the screen turns off, which the lock notification catches.
-  - Linux: systemd-logind over the system D-Bus: `Manager.PrepareForSleep(true)`, the session's `Lock` signal, and the session's `LockedHint` turning true (GNOME/KDE screen lockers set this rather than sending `Lock`). Match rules require the sender to be `org.freedesktop.login1`, so other programs can't fake these. The session is the one the process belongs to, else the user's display session (looked up by UID).
+  - Linux: systemd-logind over the system D-Bus: `Manager.PrepareForSleep(true)`, the session's `Lock` signal, and the session's `LockedHint` turning true (GNOME/KDE screen lockers set this rather than sending `Lock`). Match rules require the sender to be `org.freedesktop.login1`, so other programs can't fake these. A logind delay inhibitor holds off sleep until the vault is locked (at most logind's own limit, 5 s by default). If the D-Bus connection fails, it is retried every 30 s. The session is the one the process belongs to, else the user's display session (looked up by UID).
   - If notifications are unavailable (no logind, for example), idle auto-lock still applies.
 - Locking zeroizes the decrypted vault and the VK, clears the clipboard if the app put a secret there, and tells the UI to drop all cached data.
 
@@ -177,9 +179,10 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 ### Clipboard
 - Copying happens in Rust (`arboard`). The clipboard is auto-cleared after **30 s** by default (configurable 10–300 s or off), but only if it still holds the value the app copied.
 - The clipboard is also cleared when the vault locks and when the app exits, including for an update, under the same "still ours" rule. If the app is killed or crashes, it isn't.
+- If another program is using the clipboard when it should be cleared, clearing is retried for about 10 s, and again at the next lock.
 - Copy works without revealing: the secret goes from Rust to the clipboard and never reaches the webview.
 - On Windows, set the clipboard formats that exclude the entry from clipboard history and cloud sync (`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0`).
-- On Linux, clearing overwrites the clipboard with an empty string and keeps ownership, rather than releasing it. Releasing lets a clipboard manager, or the WSLg bridge to the Windows clipboard, keep serving its copy of the secret. A clipboard manager may still keep the secret in its history: that's outside the app's control, and should be documented for users.
+- On Linux, clearing overwrites the clipboard with an empty string and keeps ownership, rather than releasing it. Releasing lets a clipboard manager, or the WSLg bridge to the Windows clipboard, keep serving its copy of the secret. Copies carry the `x-kde-passwordManagerHint` hint, which KDE's and some other clipboard managers follow by not recording them. One that ignores it may still keep the secret in its history: that's outside the app's control, and should be documented for users.
 
 ### Import
 - **Bitwarden** unencrypted JSON export and CSV export. Map logins, cards and identities, turn folders into folders, and turn custom fields into custom fields. Skip unsupported item types (e.g. secure notes, SSH keys) and list them in a summary.
@@ -201,7 +204,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - v1 has no plaintext export.
 
 ### Vault file safety
-- **Atomic writes:** write to `vault.tmp`, fsync, rename over the original, then fsync the directory (Linux).
+- **Atomic writes:** write to a newly created `<name>.tmp` (anything already there is removed, never written through), fsync, rename over the original, then fsync the directory (Linux).
 - **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file. Settings can delete them all, for when an old password or recovery key may be known to someone else.
 - Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
 - The app's own files (`config.json`, `quick-unlock.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).

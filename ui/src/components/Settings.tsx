@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage, isApiError } from "../api";
+import { api, isApiError } from "../api";
 import {
   KEYSTORE_NAME,
   type QuickUnlockStatus,
   type Settings as SettingsData,
   type UnlockCost as UnlockCostData,
 } from "../types";
+import ConfirmPassword, { wrongMasterPassword } from "./ConfirmPassword";
 import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
 import ExportBackup, { EarlierVersions } from "./Export";
@@ -80,9 +81,7 @@ function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e
       close();
       if (changed) onChanged();
     } catch (err) {
-      setError(
-        isApiError(err) && err.kind === "wrongPassword" ? "Your master password is wrong." : errorMessage(err),
-      );
+      setError(wrongMasterPassword(err));
     } finally {
       setBusy(false);
     }
@@ -145,88 +144,25 @@ function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e
   );
 }
 
-/** Replacing or removing the recovery key re-encrypts the vault, which takes the master password. */
-function RevokeRecoveryKey({
-  replace,
-  onDone,
-  onCancel,
-}: {
-  replace: boolean;
-  /** `key` is the new one, if replacing. */
-  onDone: (key: string | null) => void;
-  onCancel: () => void;
-}) {
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!password || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (replace) {
-        onDone(await api.replaceRecoveryKey(password));
-      } else {
-        await api.removeRecoveryKey(password);
-        onDone(null);
-      }
-    } catch (err) {
-      setError(
-        isApiError(err) && err.kind === "wrongPassword" ? "Your master password is wrong." : errorMessage(err),
-      );
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form className="change-password" onSubmit={submit}>
-      <p className="hint">
-        {replace
-          ? "Your old recovery key will stop working."
-          : "Your recovery key will stop working. A forgotten master password then means the vault is lost."}
-      </p>
-      <label htmlFor="recovery-pw">Master password</label>
-      <input
-        id="recovery-pw"
-        type="password"
-        autoComplete="current-password"
-        autoFocus
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-      {error && <p className="error" role="alert">{error}</p>}
-      <p className="hint muted">This turns off quick unlock; turn it on again afterwards.</p>
-      <div className="row end">
-        <button type="button" className="link" disabled={busy} onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="submit" className="primary" disabled={!password || busy}>
-          {replace ? "Replace recovery key" : "Remove recovery key"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 function RecoveryKeySetting({ onChanged, onError }: { onChanged: () => void; onError: (e: unknown) => void }) {
   const [has, setHas] = useState<boolean | null>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<"replace" | "remove" | null>(null);
-  const createButton = useReturnFocus(shown !== null || revoking !== null);
+  const [asking, setAsking] = useState<"create" | "replace" | "remove" | null>(null);
+  const createButton = useReturnFocus(shown !== null || asking !== null);
 
   const refresh = useCallback(() => {
     api.hasRecoveryKey().then(setHas).catch(onError);
   }, [onError]);
   useEffect(refresh, [refresh]);
 
-  const create = async () => {
-    try {
-      setShown(await api.createRecoveryKey());
-    } catch (e) {
-      onError(e);
-    }
+  const submit = async (password: string) => {
+    if (asking === "create") setShown(await api.createRecoveryKey(password));
+    else if (asking === "replace") setShown(await api.replaceRecoveryKey(password));
+    else await api.removeRecoveryKey(password);
+    // The other two re-encrypt the vault, which turns quick unlock off.
+    if (asking !== "create") onChanged();
+    setAsking(null);
+    refresh();
   };
 
   if (has === null) return null;
@@ -240,17 +176,21 @@ function RecoveryKeySetting({ onChanged, onError }: { onChanged: () => void; onE
             refresh();
           }}
         />
-      ) : revoking ? (
-        <RevokeRecoveryKey
-          replace={revoking === "replace"}
-          onDone={(key) => {
-            setShown(key);
-            setRevoking(null);
-            refresh();
-            onChanged();
-          }}
-          onCancel={() => setRevoking(null)}
-        />
+      ) : asking ? (
+        <ConfirmPassword
+          submitLabel={{ create: "Create key", replace: "Replace recovery key", remove: "Remove recovery key" }[asking]}
+          onSubmit={submit}
+          onCancel={() => setAsking(null)}
+        >
+          {asking !== "create" && (
+            <p className="hint">
+              {asking === "replace"
+                ? "Your old recovery key will stop working."
+                : "Your recovery key will stop working. A forgotten master password then means the vault is lost."}{" "}
+              This also turns off quick unlock; turn it on again afterwards.
+            </p>
+          )}
+        </ConfirmPassword>
       ) : (
         <>
           <p className="hint muted" id="recovery-status">
@@ -259,11 +199,11 @@ function RecoveryKeySetting({ onChanged, onError }: { onChanged: () => void; onE
               : "Not set. Without one, a forgotten master password means the vault is lost."}
           </p>
           <div className="row">
-            <button type="button" ref={createButton} onClick={has ? () => setRevoking("replace") : create}>
+            <button type="button" ref={createButton} onClick={() => setAsking(has ? "replace" : "create")}>
               {has ? "Replace…" : "Create recovery key"}
             </button>
             {has && (
-              <button type="button" className="link" onClick={() => setRevoking("remove")}>
+              <button type="button" className="link" onClick={() => setAsking("remove")}>
                 Remove…
               </button>
             )}
@@ -285,18 +225,29 @@ function QuickUnlock({
 }) {
   const [status, setStatus] = useState<QuickUnlockStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
 
   const refresh = useCallback(() => {
     api.quickUnlockStatus().then(setStatus).catch(onError);
   }, [onError]);
   useEffect(refresh, [refresh]);
 
-  const toggle = async (on: boolean) => {
+  const enable = async (password: string) => {
+    try {
+      await api.enableQuickUnlock(password);
+    } catch (e) {
+      // Closing the OS prompt is a change of mind, not an error.
+      if (!(isApiError(e) && e.kind === "cancelled")) throw e;
+    }
+    setAsking(false);
+    refresh();
+  };
+  const disable = async () => {
     setBusy(true);
     try {
-      await (on ? api.enableQuickUnlock() : api.disableQuickUnlock());
+      await api.disableQuickUnlock();
     } catch (e) {
-      if (!(isApiError(e) && e.kind === "cancelled")) onError(e);
+      onError(e);
     } finally {
       setBusy(false);
       refresh();
@@ -320,12 +271,20 @@ function QuickUnlock({
               <input
                 id="quick-unlock"
                 type="checkbox"
-                checked={status.enabled}
+                checked={status.enabled || asking}
                 disabled={busy}
-                onChange={(e) => toggle(e.target.checked)}
+                onChange={() => (status.enabled ? void disable() : setAsking(!asking))}
               />
-              {busy ? `Waiting for ${KEYSTORE_NAME[kind]}…` : `Unlock with ${KEYSTORE_NAME[kind]}`}
+              Unlock with {KEYSTORE_NAME[kind]}
             </label>
+            {asking && (
+              <ConfirmPassword
+                submitLabel="Turn on quick unlock"
+                busyLabel={`Waiting for ${KEYSTORE_NAME[kind]}…`}
+                onSubmit={enable}
+                onCancel={() => setAsking(false)}
+              />
+            )}
             <p className="hint muted">
               {kind === "secretService"
                 ? "Protected by your login session, not by biometrics: anyone using your unlocked desktop session can unlock the vault this way. "

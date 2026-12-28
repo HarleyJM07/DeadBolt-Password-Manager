@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { api, errorMessage } from "../api";
+import { api } from "../api";
 import { ConfirmButton, invalid, useReturnFocus } from "./a11y";
+import { wrongMasterPassword } from "./ConfirmPassword";
 import { PasswordStrength, useNewPassword } from "./strength";
 
 /**
@@ -10,6 +11,7 @@ import { PasswordStrength, useNewPassword } from "./strength";
  */
 export default function ExportBackup() {
   const [open, setOpen] = useState(false);
+  const [master, setMaster] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -19,7 +21,15 @@ export default function ExportBackup() {
 
   const fresh = useNewPassword(password);
   const mismatch = confirm.length > 0 && password !== confirm;
-  const canSubmit = fresh.ok && password === confirm && !busy;
+  const canSubmit = master !== "" && fresh.ok && password === confirm && !busy;
+
+  const close = () => {
+    setOpen(false);
+    setMaster("");
+    setPassword("");
+    setConfirm("");
+    setError(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -34,13 +44,11 @@ export default function ExportBackup() {
     const path = picked.endsWith(".vault") ? picked : `${picked}.vault`;
     setBusy(true);
     try {
-      await api.exportBackup(path, password, fresh.accepted);
-      setPassword("");
-      setConfirm("");
-      setOpen(false);
+      await api.exportBackup(path, master, password, fresh.accepted);
+      close();
       setDone(path);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(wrongMasterPassword(err));
     } finally {
       setBusy(false);
     }
@@ -68,12 +76,20 @@ export default function ExportBackup() {
 
   return (
     <form className="change-password" onSubmit={submit}>
+      <label htmlFor="backup-master">Your master password</label>
+      <input
+        id="backup-master"
+        type="password"
+        autoComplete="current-password"
+        autoFocus
+        value={master}
+        onChange={(e) => setMaster(e.target.value)}
+      />
       <label htmlFor="backup-pw">Backup password</label>
       <input
         id="backup-pw"
         type="password"
         autoComplete="new-password"
-        autoFocus
         {...invalid(fresh.tooShort, "backup-pw-error")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
@@ -94,7 +110,7 @@ export default function ExportBackup() {
       </p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row end">
-        <button type="button" className="link" onClick={() => (setOpen(false), setPassword(""), setConfirm(""))}>
+        <button type="button" className="link" onClick={close}>
           Cancel
         </button>
         <button type="submit" className="primary" disabled={!canSubmit}>

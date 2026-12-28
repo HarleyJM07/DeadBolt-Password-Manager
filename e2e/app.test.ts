@@ -149,6 +149,12 @@ step("the unlock time can be changed", async () => {
 
 step("a recovery key resets a forgotten password", async () => {
   await app.button("Create recovery key");
+  const confirm = "//div[@role='group']//form//input[@type='password']";
+  await app.type(confirm, "not the password");
+  await app.button("Create key");
+  await app.see("Your master password is wrong.");
+  await app.type(confirm, PASSWORD);
+  await app.button("Create key");
   await app.see("This is the only time it is shown.");
   recoveryKey = /(?:[A-Z2-7]{4}-){13}[A-Z2-7]{4}/.exec(await app.text())?.[0] ?? "";
   assert.ok(recoveryKey, "recovery key shown");

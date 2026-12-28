@@ -72,14 +72,14 @@ export const api = {
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
 
   quickUnlockStatus: () => invoke<QuickUnlockStatus>("quick_unlock_status"),
-  enableQuickUnlock: () => invoke<void>("enable_quick_unlock"),
+  enableQuickUnlock: (password: string) => invoke<void>("enable_quick_unlock", { password }),
   disableQuickUnlock: () => invoke<void>("disable_quick_unlock"),
   quickUnlock: () => invoke<void>("quick_unlock"),
 
   hasRecoveryKey: () => invoke<boolean>("has_recovery_key"),
-  /** Returns the new key, to show once. */
-  createRecoveryKey: () => invoke<string>("create_recovery_key"),
-  /** As above. The old key stops working. */
+  /** Returns the new key, to show once. Like the two below, needs the master password. */
+  createRecoveryKey: (password: string) => invoke<string>("create_recovery_key", { password }),
+  /** The old key stops working. */
   replaceRecoveryKey: (password: string) => invoke<string>("replace_recovery_key", { password }),
   removeRecoveryKey: (password: string) => invoke<void>("remove_recovery_key", { password }),
   unlockWithRecoveryKey: (recoveryKey: string) =>
@@ -100,8 +100,9 @@ export const api = {
   importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),
   importCommit: () => invoke<number>("import_commit"),
   importCancel: () => invoke<void>("import_cancel"),
-  exportBackup: (path: string, password: string, acceptWeak: boolean) =>
-    invoke<void>("export_backup", { path, password, acceptWeak }),
+  /** `master` is the vault's own password, `password` the new one for the backup. */
+  exportBackup: (path: string, master: string, password: string, acceptWeak: boolean) =>
+    invoke<void>("export_backup", { path, master, password, acceptWeak }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
   installUpdate: () => invoke<void>("install_update"),

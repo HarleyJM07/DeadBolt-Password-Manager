@@ -35,7 +35,7 @@ Get-FileHash .\DeadBolt_<version>_x64_en-US.msi        # Windows: compare with t
 - **Your master password can't be recovered.** There is no account and no reset. Create a recovery key when DeadBolt offers it, print it, and keep it somewhere safe.
 - **Back up your vault file.** DeadBolt keeps the last 10 versions in a `backups` folder next to the vault, but that's on the same disk. Copy the `.vault` file (or use Settings → Backup) to another drive now and then. Syncing it with your own cloud folder is fine: the file is encrypted, and DeadBolt warns instead of overwriting if the file changed elsewhere.
 - **After importing, delete the export file.** A Bitwarden export holds every password in plain text.
-- **On Linux, check your clipboard manager.** If it keeps a history, copied passwords end up in it. Turn its history off, or exclude DeadBolt.
+- **On Linux, check your clipboard manager.** DeadBolt marks copied passwords so that they aren't recorded, but not every clipboard manager honours that. If yours keeps them, turn its history off, or exclude DeadBolt.
 - **Quick unlock on Linux** is protected by your login session, not by biometrics: any program running as you can use it. Leave it off if that worries you.
 
 ## Security

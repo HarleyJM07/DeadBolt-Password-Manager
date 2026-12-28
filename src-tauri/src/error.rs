@@ -11,6 +11,8 @@ pub enum ApiError {
     NoVault,
     #[error("The vault is locked")]
     Locked,
+    #[error("The vault was locked while it was being opened. Unlock it again.")]
+    LockedMeanwhile,
     #[error("Entry not found")]
     EntryNotFound,
     #[error("That field doesn't exist on this entry")]
@@ -43,7 +45,7 @@ impl ApiError {
     fn kind(&self) -> &'static str {
         match self {
             Self::NoVault => "noVault",
-            Self::Locked => "locked",
+            Self::Locked | Self::LockedMeanwhile => "locked",
             Self::EntryNotFound | Self::Model(ModelError::UnknownEntry) => "notFound",
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
             Self::Vault(vault_core::Error::WrongRecoveryKey) => "wrongRecoveryKey",

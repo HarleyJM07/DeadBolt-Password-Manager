@@ -6,6 +6,9 @@
 //! - `Session.LockedHint` turning true: the desktop (GNOME, KDE, ...) locked
 //!   the screen itself; they set this hint rather than sending `Lock`.
 //!
+//! logind is also asked to hold off sleep until we have reacted (a "delay
+//! inhibitor"), or the machine could be asleep before the vault is locked.
+//!
 //! Every match rule requires the sender to be `org.freedesktop.login1`; the
 //! bus only routes such signals from logind itself, so other programs can't
 //! fake them.
@@ -15,7 +18,7 @@ use std::os::unix::fs::MetadataExt;
 
 use futures_util::StreamExt;
 use zbus::message::Type;
-use zbus::{Connection, MatchRule, Message, MessageStream, OwnedObjectPath, OwnedVariant};
+use zbus::{Connection, MatchRule, Message, MessageStream, OwnedFd, OwnedObjectPath, OwnedVariant};
 
 use crate::{OsEvent, PlatformError};
 
@@ -59,14 +62,37 @@ where
         streams.push(MessageStream::for_match_rule(rule, &conn, None).await?);
     }
     let mut messages = futures_util::stream::select_all(streams);
+    // Sleep is held off for as long as this is open. Without it (refused by
+    // policy, say) the signals still work, just without the guarantee.
+    let mut delay = delay_sleep(&conn).await.ok();
     while let Some(message) = messages.next().await {
-        if let Ok(message) = message
-            && let Some(event) = classify(&message)
-        {
+        let Ok(message) = message else { continue };
+        if let Some(event) = classify(&message) {
             on_event(event);
         }
+        match sleep_signal(&message) {
+            Some(true) => delay = None, // done: let it sleep
+            Some(false) => delay = delay_sleep(&conn).await.ok(),
+            None => {}
+        }
     }
+    drop(delay);
     Err(PlatformError("the D-Bus connection closed".into()))
+}
+
+/// Ask logind to wait before sleeping until the returned descriptor is
+/// closed, or its own time limit (5 s by default) is up.
+async fn delay_sleep(conn: &Connection) -> Result<OwnedFd, PlatformError> {
+    let reply = conn
+        .call_method(
+            Some(LOGIN1),
+            MANAGER_PATH,
+            Some(MANAGER_IFACE),
+            "Inhibit",
+            &("sleep", "DeadBolt", "Locking the vault", "delay"),
+        )
+        .await?;
+    Ok(reply.body().deserialize()?)
 }
 
 /// Our logind session: the one this process belongs to, or else the
@@ -121,17 +147,22 @@ async fn own_session(conn: &Connection) -> Result<OwnedObjectPath, PlatformError
     Ok(path)
 }
 
+/// Whether this is the sleep signal: `true` before sleeping, `false` after
+/// waking.
+fn sleep_signal(message: &Message) -> Option<bool> {
+    let header = message.header();
+    let is_sleep = header.interface()?.as_str() == MANAGER_IFACE
+        && header.member()?.as_str() == "PrepareForSleep";
+    is_sleep.then(|| message.body().deserialize().ok())?
+}
+
 /// Turn a matched logind signal into an event, if it is one.
 fn classify(message: &Message) -> Option<OsEvent> {
     let header = message.header();
     let interface = header.interface()?.as_str();
     let member = header.member()?.as_str();
     match (interface, member) {
-        (MANAGER_IFACE, "PrepareForSleep") => {
-            // `true` before sleeping, `false` after waking.
-            let starting: bool = message.body().deserialize().ok()?;
-            starting.then_some(OsEvent::Suspending)
-        }
+        (MANAGER_IFACE, "PrepareForSleep") => sleep_signal(message)?.then_some(OsEvent::Suspending),
         (SESSION_IFACE, "Lock") => Some(OsEvent::SessionLocked),
         (PROPERTIES_IFACE, "PropertiesChanged") => {
             let (iface, changed, _invalidated): (
@@ -178,6 +209,26 @@ mod tests {
         let m = |b: bool| signal(MANAGER_PATH, MANAGER_IFACE, "PrepareForSleep", &b);
         assert_eq!(classify(&m(true)), Some(OsEvent::Suspending));
         assert_eq!(classify(&m(false)), None);
+        assert_eq!(sleep_signal(&m(true)), Some(true));
+        assert_eq!(sleep_signal(&m(false)), Some(false));
+        assert_eq!(
+            sleep_signal(&signal(SESSION, SESSION_IFACE, "Lock", &())),
+            None
+        );
+    }
+
+    /// Needs a running logind: `cargo test -p platform -- --ignored logind`.
+    #[tokio::test]
+    #[ignore = "needs systemd-logind"]
+    async fn logind_accepts_the_sleep_delay() {
+        let conn = Connection::system().await.unwrap();
+        let _delay = delay_sleep(&conn).await.unwrap();
+        let list = std::process::Command::new("systemd-inhibit")
+            .arg("--list")
+            .output()
+            .unwrap();
+        let list = String::from_utf8_lossy(&list.stdout).into_owned();
+        assert!(list.contains("DeadBolt"), "{list}");
     }
 
     #[test]
