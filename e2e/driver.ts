@@ -127,8 +127,8 @@ export class App {
     this.session = session;
   }
 
-  static async start(profile: Profile): Promise<App> {
-    if (!existsSync(APP)) throw new Error(`${APP} not found: run "npx tauri build --debug --no-bundle" first`);
+  static async start(profile: Profile, application = APP): Promise<App> {
+    if (!existsSync(application)) throw new Error(`${application} not found: build it first (see CLAUDE.md)`);
     const processes = new Processes(profile);
     const ready = () => until("the WebDriver server", () => request("GET", "/status").then(() => true));
     const startSession = async (): Promise<unknown> => {
@@ -136,7 +136,7 @@ export class App {
         const { NATIVE_DRIVER, WEBVIEW2_DEBUG_PORT } = process.env; // both from ci.yml
         if (!NATIVE_DRIVER || !WEBVIEW2_DEBUG_PORT) throw new Error("NATIVE_DRIVER and WEBVIEW2_DEBUG_PORT must be set");
         const debuggerAddress = `127.0.0.1:${WEBVIEW2_DEBUG_PORT}`;
-        processes.start(APP);
+        processes.start(application);
         await until("WebView2's debugging port", async () => (await fetch(`http://${debuggerAddress}/json/version`)).ok);
         processes.start(NATIVE_DRIVER, `--port=${PORT}`);
         await ready();
@@ -149,7 +149,7 @@ export class App {
       processes.start("dbus-run-session", "--", "tauri-driver", ...ports);
       await ready();
       return request("POST", "/session", {
-        capabilities: { alwaysMatch: { "tauri:options": { application: APP } } },
+        capabilities: { alwaysMatch: { "tauri:options": { application } } },
       });
     };
     try {
@@ -166,8 +166,13 @@ export class App {
     try {
       await this.call("DELETE", "");
     } finally {
-      await this.processes.stop();
+      await this.kill();
     }
+  }
+
+  /** Stop without ending the WebDriver session, for when the app it drove has restarted. */
+  kill() {
+    return this.processes.stop();
   }
 
   private call(method: string, path: string, body?: object) {
@@ -262,7 +267,7 @@ async function request(method: string, path: string, body?: object): Promise<unk
   return value;
 }
 
-async function until(what: string, check: () => Promise<boolean>) {
+export async function until(what: string, check: () => Promise<boolean>) {
   const deadline = Date.now() + TIMEOUT_MS;
   let last: unknown;
   while (Date.now() < deadline) {

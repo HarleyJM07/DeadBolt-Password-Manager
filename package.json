@@ -10,6 +10,8 @@
     "typecheck": "tsc && tsc -p e2e",
     "test": "vitest run",
     "e2e": "node --test e2e/app.test.ts",
+    "e2e:update:build": "node e2e/build-update.ts",
+    "e2e:update": "node --test e2e/update.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
