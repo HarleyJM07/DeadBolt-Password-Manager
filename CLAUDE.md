@@ -18,6 +18,7 @@ npm run build                           # typecheck (tsc) + production frontend 
 npm test                                # UI component tests (Vitest, ui/src/**/*.test.tsx)
 npm run typecheck                       # UI and e2e types
 npx tauri build --debug --no-bundle && npm run e2e   # drive the real app (needs tauri-driver and WebKitWebDriver)
+npm run e2e:update:build && npm run e2e:update   # update a real AppImage from a local server (Linux; two release builds, so minutes; also needs fuse3)
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
 

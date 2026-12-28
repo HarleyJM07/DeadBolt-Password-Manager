@@ -230,7 +230,8 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
 - Frontend: component tests (Vitest + Testing Library, `ui/src/**/*.test.tsx`), with the Rust side mocked at the IPC boundary. One test checks that the UI, the command handler, `build.rs` and the capability file agree on the list of commands, and that the webview is granted nothing else.
 - End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: create a vault, add, reveal, search, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs, the clipboard, quick unlock, and OS lock and sleep events.
-- CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end tests, and builds the packages on both OSes.
+- AppImage update test (`e2e/update.test.ts`, Linux CI): two release builds that differ only in version, signed with a throwaway key and served from localhost. The old one must refuse a tampered package, install the good one and restart as the new version, with no helper process or mount left from the old one; the vault must still open. Not covered: the real endpoint and signing key, MSI updates, and updates from versions already released.
+- CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end and update tests, and builds the packages on both OSes.
 
 ## 11. Open Questions
 - Flathub and winget packaging after v1.
