@@ -23,7 +23,6 @@ export const NEW_APPIMAGE = join(TARGET, "new.AppImage");
 function build(version: string, output: string, pubkey: string, privateKeyFile: string) {
   const config = {
     version,
-    bundle: { createUpdaterArtifacts: true },
     plugins: {
       updater: {
         pubkey,
@@ -35,14 +34,19 @@ function build(version: string, output: string, pubkey: string, privateKeyFile: 
   execFileSync("npx", ["tauri", "build", "--ci", "--bundles", "appimage", "--config", JSON.stringify(config)], {
     cwd: ROOT,
     stdio: "inherit",
+    env: { ...process.env, CARGO_TARGET_DIR: TARGET },
+  });
+  const built = join(TARGET, "release/bundle/appimage", `DeadBolt_${version}_amd64.AppImage`);
+  // Signed separately, as in release.yml: the build never sees the key.
+  execFileSync("npx", ["tauri", "signer", "sign", "--app-version", version, built], {
+    cwd: ROOT,
+    stdio: "inherit",
     env: {
       ...process.env,
-      CARGO_TARGET_DIR: TARGET,
       TAURI_SIGNING_PRIVATE_KEY: readFileSync(privateKeyFile, "utf8"),
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
     },
   });
-  const built = join(TARGET, "release/bundle/appimage", `DeadBolt_${version}_amd64.AppImage`);
   copyFileSync(built, output);
   copyFileSync(`${built}.sig`, `${output}.sig`);
 }

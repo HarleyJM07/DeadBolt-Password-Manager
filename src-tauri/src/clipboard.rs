@@ -101,21 +101,33 @@ impl SecretClipboard {
     }
 
     /// Clear the clipboard if it still holds our last secret. With
-    /// `Some(generation)`, only if no newer copy happened since.
-    pub fn clear_if_ours(&self, generation: Option<u64>) {
+    /// `Some(generation)`, only if no newer copy happened since. Returns
+    /// whether there was a secret to clear.
+    pub fn clear_if_ours(&self, generation: Option<u64>) -> bool {
         let mut inner = self.lock();
         if generation.is_some_and(|g| g != inner.generation) {
-            return;
+            return false;
         }
         let Some(copied) = inner.copied.take() else {
-            return;
+            return false;
         };
         let Some(clipboard) = inner.clipboard.as_mut() else {
-            return;
+            return false;
         };
         let current = clipboard.get_text().map(Zeroizing::new);
-        if current.is_ok_and(|text| text.as_str() == copied.expose()) {
+        let ours = current.is_ok_and(|text| text.as_str() == copied.expose());
+        if ours {
             wipe(clipboard);
+        }
+        ours
+    }
+
+    /// As [`Self::clear_if_ours`], when the process is about to end.
+    pub fn clear_before_exit(&self) {
+        // On Linux the empty value is served by this process (see `wipe`),
+        // so stay long enough for a clipboard manager to fetch it.
+        if self.clear_if_ours(None) && cfg!(target_os = "linux") {
+            thread::sleep(Duration::from_millis(500));
         }
     }
 }

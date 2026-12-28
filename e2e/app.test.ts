@@ -59,7 +59,11 @@ step("first run offers to create a vault", async () => {
   await app.see("Create a new vault");
   // The save dialog is a native window WebDriver can't reach, so make the
   // vault through IPC. Setup.tsx is covered by the component tests.
-  assert.deepEqual(await app.invoke("create_vault", { path: vault, password: PASSWORD }), { ok: null });
+  const create = (password: string, acceptWeak: boolean) =>
+    app.invoke("create_vault", { path: vault, password, acceptWeak });
+  assert.match(JSON.stringify(await create("password", false)), /weakPassword/);
+  assert.match(JSON.stringify(await create("short", true)), /at least 8 characters/);
+  assert.deepEqual(await create(PASSWORD, false), { ok: null });
   await app.refresh();
   await app.see("Nothing here.");
 });
@@ -159,7 +163,15 @@ step("a recovery key resets a forgotten password", async () => {
   await app.type("//input[@id='new-pw']", NEW_PASSWORD);
   await app.type("//input[@id='confirm-pw']", NEW_PASSWORD);
   await app.button("Change password");
+  // The used key is replaced, and the new one shown.
+  await app.see("This is the only time it is shown.");
+  const newKey = /(?:[A-Z2-7]{4}-){13}[A-Z2-7]{4}/.exec(await app.text())?.[0] ?? "";
+  assert.ok(newKey && newKey !== recoveryKey, "a new recovery key");
+  await app.click("//div[@class='recovery']//input[@type='checkbox']");
+  await app.button("Done");
   await app.click(item("Example Mail"));
+  await app.button("Lock");
+  assert.match(JSON.stringify(await app.invoke("unlock_with_recovery_key", { recoveryKey })), /wrongRecoveryKey/);
 });
 
 step("after a restart the vault is remembered and only the new password opens it", async () => {

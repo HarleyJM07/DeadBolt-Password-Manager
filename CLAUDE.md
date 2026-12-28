@@ -63,6 +63,8 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 - Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.
+- Anything that revokes a credential (password change, recovery key replaced or removed) must rotate the vault key: `UnlockedVault::rotate_vault_key`. Re-wrapping the old one revokes nothing.
+- The update-signing key belongs only in the `sign` job of `release.yml`, never in a job that builds or runs dependencies.
 - Keep key material in `SecretKey`, not a plain array: the app backs it with RAM-locked pages (`src-tauri/src/key_memory.rs`). Each key uses a whole page, so it is for keys only.
 - Vault file writes are atomic (temp file + fsync + rename) with rolling backups.
 - Any change to the on-disk format requires a version bump, a migration, updated `docs/FORMAT.md`, and a new test vector. Never regenerate `crates/vault-core/tests/vectors/*.vault` to make a test pass.

@@ -113,7 +113,7 @@ async function openSettings() {
 
 step("the old version offers the update", async () => {
   await app!.see("Create a new vault");
-  assert.deepEqual(await app!.invoke("create_vault", { path: vault, password: PASSWORD }), { ok: null });
+  assert.deepEqual(await app!.invoke("create_vault", { path: vault, password: PASSWORD, acceptWeak: false }), { ok: null });
   await app!.refresh();
   await openSettings();
   await app!.see(`You're on version ${OLD_VERSION}.`);

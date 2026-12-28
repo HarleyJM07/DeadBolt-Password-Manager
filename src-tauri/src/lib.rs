@@ -7,6 +7,7 @@ mod dto;
 mod error;
 mod instance;
 mod key_memory;
+mod password;
 mod private_file;
 mod quick_unlock;
 mod state;
@@ -152,9 +153,12 @@ pub fn run() {
             commands::quick_unlock,
             commands::has_recovery_key,
             commands::create_recovery_key,
+            commands::replace_recovery_key,
             commands::remove_recovery_key,
             commands::unlock_with_recovery_key,
             commands::change_master_password,
+            commands::password_strength,
+            commands::delete_backups,
             commands::get_unlock_cost,
             commands::set_unlock_cost,
             commands::import_preview,
@@ -165,6 +169,12 @@ pub fn run() {
             commands::check_for_updates,
             commands::install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the application");
+        .build(tauri::generate_context!())
+        .expect("error while starting the application")
+        .run(|app, event| {
+            // The timer that clears a copied secret ends with the process.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<state::AppState>().lock_before_exit();
+            }
+        });
 }

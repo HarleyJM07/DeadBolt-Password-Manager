@@ -7,8 +7,8 @@
 //! lost, so they're imported as hidden to be safe.
 
 use super::{
-    ImportError, ImportNotes, ImportPlan, PlannedEntry, SkipReason, SkippedItem, Text, csv,
-    folder_path,
+    FolderTree, ImportError, ImportNotes, ImportPlan, PlannedEntry, SkipReason, SkippedItem, Text,
+    csv,
 };
 use crate::model::{CustomField, EntryContent, EntryKind, Login};
 use crate::secret::SecretString;
@@ -27,6 +27,7 @@ pub(super) fn parse(text: &str) -> Result<ImportPlan, ImportError> {
 
     let mut plan = ImportPlan {
         source: "Bitwarden (CSV)",
+        folders: FolderTree::default(),
         entries: Vec::new(),
         skipped: Vec::new(),
         notes: ImportNotes::default(),
@@ -85,10 +86,8 @@ pub(super) fn parse(text: &str) -> Result<ImportPlan, ImportError> {
         content.favorite = get(favorite).trim() == "1";
         content.notes = SecretString::new(get(notes).to_owned());
         content.custom_fields = custom_fields;
-        plan.entries.push(PlannedEntry {
-            folder: folder_path(get(folder)),
-            content,
-        });
+        let folder = plan.folders.add(get(folder))?;
+        plan.entries.push(PlannedEntry { folder, content });
     }
     Ok(plan)
 }

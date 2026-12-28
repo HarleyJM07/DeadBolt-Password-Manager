@@ -28,8 +28,8 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 | Name | **DeadBolt**. App ID `io.github.harleyjm07.deadbolt`: it names the config and data folders and the quick-unlock keystore entries, so it must never change. The vault format keeps its internal `PWMVAULT` magic, `pwm/v1/…` labels and `.vault` extension. |
 | Packages | Windows: MSI. Linux: AppImage + .deb (package `dead-bolt`, since Tauri kebab-cases the product name and can't override it). The MSI keeps a fixed WiX upgrade code so new versions replace old ones. |
 | Code signing | Windows installers are not code-signed, so SmartScreen warns. The release workflow has an optional signing step (`WINDOWS_SIGN_COMMAND`), off unless that variable is set. |
-| Releases | GitHub Releases, built by CI (`.github/workflows/release.yml`) from a `vX.Y.Z` tag. The build jobs run in the `release` environment, which holds the update-signing key behind required-reviewer approval and a `v*` tag rule, and they use no caches. Actions are pinned to commit SHAs. The workflow creates a **draft**; users get the update only once it is published. Assets: `.deb`, AppImage, MSI, their `.sig` files, `latest.json` and `SHA256SUMS.txt`. Linux packages are built on Ubuntu 22.04 for older-glibc compatibility. |
-| Updates | Tauri updater plugin. The app checks on startup, at most once per 24 h (a manual "Check now" is always available), and the user can turn checks off in Settings. The update-signing key is kept offline, separate from the code-signing key; its public key is in `tauri.conf.json`. Details below the table. |
+| Releases | GitHub Releases, built by CI (`.github/workflows/release.yml`) from a `vX.Y.Z` tag. The build jobs use no caches and never see the update-signing key, because building runs code from every dependency. A separate `sign` job, which runs only the Tauri CLI, signs the finished packages in the `release` environment, which holds the key behind required-reviewer approval and a `v*` tag rule. Actions are pinned to commit SHAs. The workflow creates a **draft**; users get the update only once it is published. Assets: `.deb`, AppImage, MSI, their `.sig` files, `latest.json` and `SHA256SUMS.txt`. Linux packages are built on Ubuntu 22.04 for older-glibc compatibility. |
+| Updates | Tauri updater plugin. The app checks on startup, at most once per 24 h (a manual "Check now" is always available), and the user can turn checks off in Settings. The update-signing key is a secret of the `release` environment (see Releases), separate from any code-signing key; its public key is in `tauri.conf.json`. Details below the table. |
 | Network | The updater check is the **only** network call the app ever makes. |
 | License | GPL-3.0-or-later |
 
@@ -38,7 +38,7 @@ Update details:
 - The check, download and install run in Rust. The webview has no updater-plugin permissions, only the app's `update_status`, `check_for_updates` and `install_update` commands.
 - Every package is verified against the update public key before install. `requireSignedVersion` is on: the signature's signed comment must name the version the manifest announces, so a tampered manifest can't pass off an older signed release as new. Only newer versions are offered (no downgrades).
 - AppImage and MSI (passive mode) update in place: the vault locks and the app restarts, without passing on its open files (an inherited AppImage handle would keep the old image mounted). `.deb` installs only announce the update, because the package manager owns those files and the plugin's fallback would ask for the user's sudo password itself.
-- Release builds set `bundle.createUpdaterArtifacts` from CI with the signing key in secrets; it is off in the checked-in config so local builds don't need the key.
+- `bundle.createUpdaterArtifacts` is off everywhere, so no build needs the signing key. The `.sig` files come from `tauri signer sign --app-version` on the finished packages.
 
 ## 3. Architecture
 
@@ -86,7 +86,9 @@ Recovery key (optional) ──HKDF-SHA256──▶ KEK_rk ────┼──w
 Quick-unlock secret (optional, OS keystore) ────────┘                    │
                                                          VK encrypts the vault payload
 ```
-- The VK is generated once, when the vault is created. Changing the master password re-wraps the VK and leaves the payload untouched.
+- **Rotation:** changing the master password, and replacing or removing the recovery key, generate a new VK and re-encrypt the payload under it. Re-wrapping the old VK would not revoke anything: whoever had the old password or recovery key can take the VK from any older copy of the file, such as a rolling backup.
+  - A recovery key can't be carried over to a new VK, since only its holder can derive its KEK. So a password change on a vault that has one creates a new recovery key, shown once.
+  - Changing only the unlock time, or adding the first recovery key, revokes nothing and keeps the VK.
 - Each wrap is an XChaCha20-Poly1305 encryption of the VK with its own random nonce, using a per-kind AAD label (`pwm/v1/wrap/password`, `…/recovery`, `…/quick-unlock`) so a wrap made for one kind can't be used as another.
 - The master password is **NFC-normalized** before Argon2id, so the same password typed on different keyboards or platforms derives the same key.
 - KDF parameters read from a header are bounds-checked before use (m 64 MiB–2 GiB, t 2–64, p 1–16), so a crafted file can't exhaust memory or CPU.
@@ -96,7 +98,7 @@ Quick-unlock secret (optional, OS keystore) ────────┘         
   - Memory goes up first, to at most 512 MiB so that machines with less memory can still open the vault, and then passes. Parallelism stays at 4.
   - Settings can re-key an existing vault for about 1, 2, 3 or 5 s ("Unlock time"). This needs the master password and turns quick unlock off, like a password change. Vaults created before this feature keep the defaults until then.
   - Changing the master password and exporting a backup keep the vault's parameters, raised to the defaults if lower.
-- **Recovery key:** offered during onboarding and can be created, replaced or removed later in Settings. It is 256 bits of randomness shown as 56 Base32 characters in 14 groups of 4 (`XXXX-XXXX-…`), including a 24-bit checksum that catches typos, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2; the KEK is bound to the vault ID. Exact encoding and derivation: `docs/FORMAT.md`.
+- **Recovery key:** offered during onboarding and can be created, replaced or removed later in Settings; replacing and removing need the master password and turn quick unlock off, because the VK changes. It is 256 bits of randomness shown as 56 Base32 characters in 14 groups of 4 (`XXXX-XXXX-…`), including a 24-bit checksum that catches typos, and the app offers a printable recovery sheet. It is high-entropy, so it uses HKDF rather than Argon2; the KEK is bound to the vault ID. Exact encoding and derivation: `docs/FORMAT.md`.
   - It is the one secret the webview receives without a reveal: it has to be shown to the user, once, right after it is created. The UI drops it when the user confirms they saved it.
   - A password change doesn't affect it; replacing it invalidates the old one.
 
@@ -130,7 +132,7 @@ header = { vault_id[16], kdf: { alg: "argon2id", m, t, p, salt[16] },
    - Quick unlock is invalidated when the master password changes (cryptographically, through the KEK binding), after **14 days** without a master-password unlock (configurable, 1–90), and if the user disables it. An invalid or expired record is deleted together with its keystore secret.
    - Windows Hello was checked by hand on Windows before v0.1.0 (from the CI-built MSI), along with locking on Win+L and sleep, and clipboard-history exclusion. There are no automated tests for these.
 3. **Recovery key.** Available from the unlock screen through "Forgot password?". After a successful recovery unlock, the user must set a new master password (no current password asked) before anything else is shown. A recovery unlock doesn't enable quick unlock.
-- **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password.
+- **Changing the master password** (Settings) asks for the current one, except right after a recovery unlock. It turns quick unlock off, since its wrap is bound to the old password, and replaces the recovery key if there is one (§4).
 
 ### Wrong-password handling
 - No lockout, because the file is local and an attacker would copy it anyway. The backend adds a growing wait before each master-password attempt after three wrong ones in a row (1 s, 2 s, 4 s, … capped at 30 s; reset by a success). Attempts run one at a time, so the webview can't skip the wait by sending several at once. It only slows guessing through the app.
@@ -174,14 +176,14 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Clipboard
 - Copying happens in Rust (`arboard`). The clipboard is auto-cleared after **30 s** by default (configurable 10–300 s or off), but only if it still holds the value the app copied.
-- The clipboard is also cleared when the vault locks, under the same "still ours" rule.
+- The clipboard is also cleared when the vault locks and when the app exits, including for an update, under the same "still ours" rule. If the app is killed or crashes, it isn't.
 - Copy works without revealing: the secret goes from Rust to the clipboard and never reaches the webview.
 - On Windows, set the clipboard formats that exclude the entry from clipboard history and cloud sync (`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0`).
 - On Linux, clearing overwrites the clipboard with an empty string and keeps ownership, rather than releasing it. Releasing lets a clipboard manager, or the WSLg bridge to the Windows clipboard, keep serving its copy of the secret. A clipboard manager may still keep the secret in its history: that's outside the app's control, and should be documented for users.
 
 ### Import
 - **Bitwarden** unencrypted JSON export and CSV export. Map logins, cards and identities, turn folders into folders, and turn custom fields into custom fields. Skip unsupported item types (e.g. secure notes, SSH keys) and list them in a summary.
-  - Nested Bitwarden folders (`Work/Servers`) become nested folders; folders with the same name and parent as existing ones are reused.
+  - Nested Bitwarden folders (`Work/Servers`) become nested folders; folders with the same name and parent as existing ones are reused. An export with more than 2,000 folders, nesting deeper than 32 levels, or a folder name over 4,096 bytes is refused: absurd nesting could otherwise make a small file take minutes to process.
   - TOTP seeds become a hidden custom field named "TOTP" (no TOTP support yet). Identity fields without a counterpart (company, username, third address line) become custom fields; SSN maps to national ID.
   - Items in Bitwarden's trash are skipped. Passkeys, password history and "linked" custom fields can't be carried over; the preview says how many.
   - CSV loses the custom-field type, so CSV custom fields are imported as hidden.
@@ -200,14 +202,14 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Vault file safety
 - **Atomic writes:** write to `vault.tmp`, fsync, rename over the original, then fsync the directory (Linux).
-- **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file.
+- **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file. Settings can delete them all, for when an old password or recovery key may be known to someone else.
 - Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
 - The app's own files (`config.json`, `quick-unlock.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).
 - If the file on disk changed since it was loaded (e.g. through user-managed sync), warn the user and refuse to overwrite it silently.
 
 ## 8. UX Flows
 
-1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (minimum score 3, or the user explicitly accepts a weak password). Next, offer a recovery key with a printable sheet, then offer quick unlock.
+1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (at least 8 characters, and minimum score 3 unless the user explicitly accepts a weak password). The same rules apply to changing the password and to backup passwords, and Rust enforces them. Next, offer a recovery key with a printable sheet, then offer quick unlock.
 2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons. The list is one Tab stop: arrow keys move through it and Enter opens an entry. In a small window, or with large system text, the list and the open entry take turns, with a Back button; below 480 CSS pixels everything is one column.
 3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
@@ -230,7 +232,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
 - Frontend: component tests (Vitest + Testing Library, `ui/src/**/*.test.tsx`), with the Rust side mocked at the IPC boundary. One test checks that the UI, the command handler, `build.rs` and the capability file agree on the list of commands, and that the webview is granted nothing else.
 - End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: create a vault, add, reveal, search, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs, the clipboard, quick unlock, and OS lock and sleep events.
-- AppImage update test (`e2e/update.test.ts`, Linux CI): two release builds that differ only in version, signed with a throwaway key and served from localhost. The old one must refuse a tampered package, install the good one and restart as the new version, with no helper process or mount left from the old one; the vault must still open. Not covered: the real endpoint and signing key, MSI updates, and updates from versions already released.
+- AppImage update test (`e2e/update.test.ts`, Linux CI): two release builds that differ only in version, signed with a throwaway key the way the release workflow does it and served from localhost. The old one must refuse a tampered package, install the good one and restart as the new version, with no helper process or mount left from the old one; the vault must still open. Not covered: the real endpoint and signing key, MSI updates, and updates from versions already released.
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end and update tests, and builds the packages on both OSes.
 
 ## 11. Open Questions

@@ -49,6 +49,7 @@ The header is read **before** authentication, which is unavoidable because it ho
 - Quick-unlock wraps (`pwm/v1/wrap/quick-unlock`) are stored in local app data, **never** in the vault file.
   `KEK_qu = HKDF-SHA256(ikm = quick-unlock secret (≥ 16 bytes), salt = none, info = "pwm/v1/quick-unlock" ‖ vault_id ‖ nonce of the password wrap)`.
   The password wrap gets a fresh nonce on every password change, so a password change invalidates every quick-unlock wrap.
+- Writers generate a new VK whenever a credential is revoked: on a password change, and when the recovery key is replaced or removed. Every wrap is then made anew. Readers don't need to know: each file is complete in itself.
   The secret comes from the OS: 32 random bytes in the Secret Service (Linux), or a Windows Hello signature over a fixed challenge (Windows).
 
 ## Payload plaintext

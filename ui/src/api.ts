@@ -32,7 +32,9 @@ export function errorMessage(e: unknown): string {
 
 export const api = {
   status: () => invoke<Status>("app_status"),
-  createVault: (path: string, password: string) => invoke<void>("create_vault", { path, password }),
+  /** `acceptWeak`: the user confirmed a password that is easy to guess. */
+  createVault: (path: string, password: string, acceptWeak: boolean) =>
+    invoke<void>("create_vault", { path, password, acceptWeak }),
   openVault: (path: string, password: string) => invoke<void>("open_vault", { path, password }),
   unlock: (password: string) => invoke<void>("unlock", { password }),
   lock: () => invoke<void>("lock"),
@@ -77,11 +79,18 @@ export const api = {
   hasRecoveryKey: () => invoke<boolean>("has_recovery_key"),
   /** Returns the new key, to show once. */
   createRecoveryKey: () => invoke<string>("create_recovery_key"),
-  removeRecoveryKey: () => invoke<void>("remove_recovery_key"),
+  /** As above. The old key stops working. */
+  replaceRecoveryKey: (password: string) => invoke<string>("replace_recovery_key", { password }),
+  removeRecoveryKey: (password: string) => invoke<void>("remove_recovery_key", { password }),
   unlockWithRecoveryKey: (recoveryKey: string) =>
     invoke<void>("unlock_with_recovery_key", { recoveryKey }),
-  changeMasterPassword: (current: string | null, newPassword: string) =>
-    invoke<void>("change_master_password", { current, newPassword }),
+  /** If the vault has a recovery key, returns its replacement, to show once. */
+  changeMasterPassword: (current: string | null, newPassword: string, acceptWeak: boolean) =>
+    invoke<string | null>("change_master_password", { current, newPassword, acceptWeak }),
+  /** How hard it is to guess, 0–4. */
+  passwordStrength: (password: string) => invoke<number>("password_strength", { password }),
+  /** Deletes the automatic copies of earlier versions; returns how many. */
+  deleteBackups: () => invoke<number>("delete_backups"),
   getUnlockCost: () => invoke<UnlockCost>("get_unlock_cost"),
   /** Measures this computer, then re-keys the vault; takes a few seconds. */
   setUnlockCost: (password: string, seconds: number) =>
@@ -91,7 +100,8 @@ export const api = {
   importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),
   importCommit: () => invoke<number>("import_commit"),
   importCancel: () => invoke<void>("import_cancel"),
-  exportBackup: (path: string, password: string) => invoke<void>("export_backup", { path, password }),
+  exportBackup: (path: string, password: string, acceptWeak: boolean) =>
+    invoke<void>("export_backup", { path, password, acceptWeak }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
   installUpdate: () => invoke<void>("install_update"),

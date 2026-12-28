@@ -23,6 +23,10 @@ pub enum ApiError {
     Generator(#[from] GeneratorError),
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "This password is easy to guess. Choose a stronger one, or confirm that you want to use it anyway."
+    )]
+    WeakPassword,
     #[error(transparent)]
     Keystore(#[from] KeystoreError),
     #[error("{0}")]
@@ -43,7 +47,10 @@ impl ApiError {
             Self::EntryNotFound | Self::Model(ModelError::UnknownEntry) => "notFound",
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
             Self::Vault(vault_core::Error::WrongRecoveryKey) => "wrongRecoveryKey",
-            Self::Vault(vault_core::Error::NoRecoveryKey) => "invalid",
+            Self::Vault(
+                vault_core::Error::NoRecoveryKey | vault_core::Error::RecoveryKeyExists,
+            ) => "invalid",
+            Self::WeakPassword => "weakPassword",
             Self::Vault(vault_core::Error::QuickUnlockRejected)
             | Self::Keystore(KeystoreError::NotFound) => "quickUnlockInvalid",
             Self::QuickUnlockNotReady(_) => "quickUnlockNotReady",

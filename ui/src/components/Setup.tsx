@@ -2,9 +2,9 @@ import { useState, type FormEvent } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, isApiError } from "../api";
 import { focusOnMount, invalid } from "./a11y";
+import { PasswordStrength, useNewPassword } from "./strength";
 
 const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
-const MIN_PASSWORD_LENGTH = 8;
 
 /** First run, or "Open a different vault": create a new vault or open one. */
 export default function Setup({
@@ -40,9 +40,9 @@ export default function Setup({
     }
   };
 
-  const tooShort = mode === "create" && password.length < MIN_PASSWORD_LENGTH;
+  const fresh = useNewPassword(mode === "create" ? password : "");
   const mismatch = mode === "create" && password !== confirm;
-  const canSubmit = !!path && password.length > 0 && !tooShort && !mismatch && !busy;
+  const canSubmit = !!path && password.length > 0 && (mode === "open" || fresh.ok) && !mismatch && !busy;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -50,7 +50,7 @@ export default function Setup({
     setBusy(true);
     setError(null);
     try {
-      if (mode === "create") await api.createVault(path, password);
+      if (mode === "create") await api.createVault(path, password, fresh.accepted);
       else await api.openVault(path, password);
       setPassword("");
       setConfirm("");
@@ -90,12 +90,13 @@ export default function Setup({
           id="pw"
           type="password"
           autoComplete={mode === "create" ? "new-password" : "current-password"}
-          {...invalid(password !== "" && tooShort, "pw-error")}
+          {...invalid(fresh.tooShort, "pw-error")}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
         {mode === "create" && (
           <>
+            <PasswordStrength value={fresh} errorId="pw-error" />
             <label htmlFor="confirm">Confirm master password</label>
             <input
               id="confirm"
@@ -105,7 +106,6 @@ export default function Setup({
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />
-            {password && tooShort && <p className="hint error" id="pw-error">Use at least {MIN_PASSWORD_LENGTH} characters.</p>}
             {confirm && mismatch && <p className="hint error" id="confirm-error">The passwords don't match.</p>}
             <p className="hint">
               If you forget this password, the vault can't be recovered. Nobody, including the

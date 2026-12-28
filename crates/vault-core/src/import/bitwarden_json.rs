@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::{
-    ImportError, ImportNotes, ImportPlan, PlannedEntry, SkipReason, SkippedItem, folder_path,
+    FolderTree, ImportError, ImportNotes, ImportPlan, PlannedEntry, SkipReason, SkippedItem,
     parse_month, parse_year,
 };
 use crate::model::{Address, Card, CustomField, EntryContent, EntryKind, Identity, Login};
@@ -120,14 +120,12 @@ pub(super) fn parse(text: &str) -> Result<ImportPlan, ImportError> {
         return Err(ImportError::Encrypted);
     }
     let items = export.items.ok_or(ImportError::NotRecognized)?;
-    let folders: HashMap<String, Vec<String>> = export
-        .folders
-        .into_iter()
-        .map(|f| (f.id, folder_path(&f.name)))
-        .collect();
+    let folder_names: HashMap<String, String> =
+        export.folders.into_iter().map(|f| (f.id, f.name)).collect();
 
     let mut plan = ImportPlan {
         source: "Bitwarden (JSON)",
+        folders: FolderTree::default(),
         entries: Vec::new(),
         skipped: Vec::new(),
         notes: ImportNotes::default(),
@@ -232,10 +230,10 @@ pub(super) fn parse(text: &str) -> Result<ImportPlan, ImportError> {
         content.favorite = item.favorite;
         content.notes = item.notes.unwrap_or_default();
         content.custom_fields = custom_fields;
-        let folder = item
-            .folder_id
-            .and_then(|id| folders.get(&id).cloned())
-            .unwrap_or_default();
+        let folder = match item.folder_id.and_then(|id| folder_names.get(&id)) {
+            Some(name) => plan.folders.add(name)?,
+            None => None,
+        };
         plan.entries.push(PlannedEntry { folder, content });
     }
     Ok(plan)

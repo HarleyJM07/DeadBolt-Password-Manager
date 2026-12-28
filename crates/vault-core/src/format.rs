@@ -97,8 +97,8 @@ impl VaultHeader {
         )?)
     }
 
-    /// Re-wrap the vault key under a new password, with a fresh salt. The
-    /// payload does not need re-encrypting, but the file must be re-sealed.
+    /// Wrap `vault_key` under `new_password`, with a fresh salt. The file
+    /// must then be re-sealed under that key.
     pub fn set_password(
         &mut self,
         vault_key: &SecretKey,

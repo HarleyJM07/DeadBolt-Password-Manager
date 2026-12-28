@@ -38,13 +38,16 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 - The VK is wrapped with a key derived from the master password by Argon2id. New vaults are tuned to take about a second to unlock on the machine that creates them, and never use less than 256 MiB, 3 passes and 4 lanes; Settings can raise the cost further. Every password guess costs that much memory and time, and the work can't be shared across vaults (per-vault random salt).
 - The recovery-key wrap uses a 256-bit random key: not guessable.
 - The plaintext is padded to a multiple of 4 KiB before encryption, hiding the exact size of the vault.
+- Changing the master password, or replacing or removing the recovery key, re-encrypts the vault under a new VK. The old password or recovery key can't open any version saved after that, even together with an older copy of the file.
+- New vault and backup passwords are rated with zxcvbn, and one that is easy to guess is only used if you insist.
 - Quick-unlock data is never in the vault file, so a copied file can only be opened with the master password or recovery key.
 
 **What the file still reveals** (the header is plaintext): that it is a DeadBolt vault, a random vault ID, the Argon2 settings, the creation time, and the app version that wrote it. The file's size (to within 4 KiB) and modification time are visible as with any file.
 
 **Residual risks**
 - **Offline guessing.** The file can be copied and attacked on fast hardware with no limit on attempts. Only the master password's strength and Argon2's cost stand in the way. Use a long passphrase; the built-in generator makes good ones.
-- **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key, if you replaced it). If you changed the password because the old one leaked, delete the backups too. In the same way, raising the unlock time doesn't strengthen existing backups: they keep the Argon2 settings they were written with.
+- **Old backups keep old passwords.** The rolling backups (`backups/` next to the vault) are copies of earlier versions of the file. After you change your master password, those backups still open with the *old* password (and the old recovery key). If you changed the password because the old one leaked, delete the backups too (Settings → Backup → Delete earlier versions). Copies someone already took can't be recalled: also change the passwords that were in them. In the same way, raising the unlock time doesn't strengthen existing backups: they keep the Argon2 settings they were written with.
+- **Password changes made with version 0.3.1 or earlier** kept the VK, so someone with the old password and an old copy of the file can still open the vault. Changing the password (or replacing the recovery key) once more with a later version fixes that.
 - **Vaults from version 0.1.0** use the minimum Argon2 settings above until you change the unlock time in Settings.
 - **Exported backups** are protected only by the password chosen at export time, which may be weaker than the master password. The recovery key doesn't open them.
 
@@ -69,11 +72,12 @@ The update check is the only network connection DeadBolt makes. It can be turned
 - The signature covers the version it was made for, and the app checks it against the version the server announces (`requireSignedVersion`). A tampered server can't present an older, genuinely signed release as a new one to roll users back to a known-vulnerable version. Only newer versions are offered.
 - The check and install run in Rust; the web view has no access to the updater.
 - The request goes to a fixed GitHub URL over HTTPS and carries no identifiers: no vault data, no app version, no device ID. GitHub sees your IP address.
-- Releases are built by CI. The signing key is held in a GitHub environment that needs the maintainer's approval for each release and only allows version tags; release builds use no caches; CI actions are pinned to commit SHAs. Releases are created as drafts and only reach users when published.
+- Releases are built by CI. The signing key is held in a GitHub environment that needs the maintainer's approval for each release and only allows version tags, and only a separate signing job can read it, not the build, which runs code from every dependency; release builds use no caches; CI actions are pinned to commit SHAs. Releases are created as drafts and only reach users when published.
 
 **Residual risks**
 - **Freeze.** The update manifest itself isn't signed, so an attacker who controls the response can hide updates from you. They can't make you install anything unsigned.
 - **Compromise of the update key or the maintainer's GitHub account** would allow a malicious signed update. The environment approval narrows this to someone who can also approve releases.
+- **A compromised build dependency** can't read the signing key, but could still tamper with the packages of a release before they are signed.
 - **`.deb` installs** don't update themselves; they show that an update exists and leave installing to you.
 - **Windows installers are not code-signed**, so Windows SmartScreen will warn, and you can't verify the publisher through Windows. Verify downloads with `SHA256SUMS.txt` from the release page.
 
@@ -82,7 +86,7 @@ The update check is the only network connection DeadBolt makes. It can be turned
 **Protections**
 - The vault parser bounds-checks everything before using it: Argon2 settings from a header are limited (64 MiB–2 GiB memory, 2–64 passes, 1–16 lanes), so a crafted file can't exhaust memory or CPU. Unknown versions and header fields are rejected. The parser is fuzzed and covered by test vectors.
 - Nothing in a header is trusted until the file decrypts with your key.
-- Bitwarden imports are parsed in Rust with a 64 MiB limit, fuzzed, and staged: nothing is added until you confirm the preview. Parse errors give a line and column only, never the file's text.
+- Bitwarden imports are parsed in Rust with a 64 MiB limit, fuzzed, and staged: nothing is added until you confirm the preview. Parse errors give a line and column only, never the file's text. Exports with absurdly many or deeply nested folders are refused, and checking a vault's folders takes time proportional to their number.
 - Imported text is shown as text; the UI never renders vault data as HTML.
 
 ## The app's internal boundary: the web view
@@ -97,10 +101,10 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 
 ## Memory, disk and clipboard
 
-- Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard) can't be wiped.
+- Decrypted secrets in Rust are held in types that are wiped when dropped, and the whole decrypted vault is dropped on lock. Copies made by the OS or libraries outside DeadBolt's control (the web view, the clipboard, messages between the web view and Rust, the password strength estimator) can't be wiped.
 - **Swap and hibernation**: the vault key and the keys that wrap it are locked into RAM, so the OS doesn't write them to swap (unless it refuses the lock, in which case DeadBolt carries on without). Decrypted entries, the master password while it is being checked, and the web view's memory are **not** locked and may reach swap. Hibernation writes all of RAM to disk, locked or not; DeadBolt locks the vault first, but can't wipe the web view's memory. Use full-disk encryption (BitLocker, LUKS) or encrypted swap.
 - **Windows crash reports**: DeadBolt asks Windows to leave heap memory out of crash reports. An administrator can still set up full crash dumps, and then a crash while unlocked could write secrets to disk.
-- **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock, if it still holds what DeadBolt copied). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, a clipboard manager may keep its own history of copied passwords; DeadBolt can't stop that. Turn off history in your clipboard manager or exclude DeadBolt from it.
+- **Clipboard**: anything copied can be read by other programs in your session until it is cleared (30 s by default, and on lock or exit, if it still holds what DeadBolt copied; not if DeadBolt crashes or is killed first). On Windows, copies are excluded from clipboard history and cloud clipboard sync. On Linux, a clipboard manager may keep its own history of copied passwords; DeadBolt can't stop that. Turn off history in your clipboard manager or exclude DeadBolt from it.
 
 ## Locking
 

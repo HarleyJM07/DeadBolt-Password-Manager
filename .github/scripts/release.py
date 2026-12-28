@@ -7,8 +7,7 @@
   latest-json DIR TAG REPO   write DIR/latest.json for the updater
   checksums DIR              write DIR/SHA256SUMS.txt
 
-Standard library only (it runs in the job that holds the signing key), and
-Python 3.10+, since the Linux build runner is Ubuntu 22.04.
+Standard library only, and Python 3.10+, since the Linux build runner is Ubuntu 22.04.
 """
 
 import base64
@@ -78,15 +77,16 @@ def check_version(tag: str) -> None:
 
 
 def build_config(out: str) -> None:
-    """Updater artifacts on (needs TAURI_SIGNING_PRIVATE_KEY), plus Windows
-    code signing when the WINDOWS_SIGN_COMMAND repository variable is set
-    (a Tauri signCommand, with %1 for the file to sign)."""
-    config: dict = {"bundle": {"createUpdaterArtifacts": True}}
+    """Windows code signing when the WINDOWS_SIGN_COMMAND repository variable
+    is set (a Tauri signCommand, with %1 for the file to sign). No updater
+    artifacts: they need the update-signing key, which the build must not
+    see. The `sign` job makes the .sig files, and the packages are the same."""
+    config: dict = {}
     sign = os.environ.get("WINDOWS_SIGN_COMMAND", "").strip()
     if sign:
         if "%1" not in sign:
             fail("WINDOWS_SIGN_COMMAND must contain %1 (the file to sign)")
-        config["bundle"]["windows"] = {"signCommand": sign}
+        config["bundle"] = {"windows": {"signCommand": sign}}
     Path(out).write_text(json.dumps(config))
     print(f"wrote {out} (Windows signing {'on' if sign else 'off'})")
 
@@ -120,7 +120,7 @@ def latest_json(directory: str, tag: str, repo: str) -> None:
         package = found[0]
         sig_path = package.with_name(package.name + ".sig")
         if not sig_path.exists():
-            fail(f"{sig_path.name} is missing: was TAURI_SIGNING_PRIVATE_KEY set?")
+            fail(f"{sig_path.name} is missing: did the sign job run?")
         sig = sig_path.read_text().strip()
         # The app requires this (requireSignedVersion); catch it here, not on users' machines.
         if signed_version(sig) != version:

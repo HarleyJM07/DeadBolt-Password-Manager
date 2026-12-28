@@ -106,8 +106,17 @@ fn failed(e: tauri_plugin_updater::Error) -> ApiError {
 pub async fn check(app: &AppHandle) -> ApiResult<Option<UpdateInfo>> {
     let state = app.state::<AppState>();
     state.update_config(|c| c.last_update_check = vault_core::unix_now())?;
+    let handle = app.clone();
     let update = app
-        .updater()
+        .updater_builder()
+        // Windows only: the plugin runs this, then ends the process itself,
+        // so the app's exit handler never does. Replaces the plugin's own
+        // hook, which is the second line.
+        .on_before_exit(move || {
+            handle.state::<AppState>().lock_before_exit();
+            handle.cleanup_before_exit();
+        })
+        .build()
         .map_err(failed)?
         .check()
         .await
@@ -150,7 +159,7 @@ pub async fn install(app: &AppHandle) -> ApiResult<()> {
     let result = update.download_and_install(|_, _| {}, || {}).await;
     updates.installing.store(false, Ordering::SeqCst);
     result.map_err(failed)?;
-    // On Windows the installer has already closed the app by now.
+    // On Windows the app has already locked and closed (see `check`).
     app.state::<AppState>().lock();
     // Best effort: otherwise the old AppImage's helper process stays around
     // until the new version closes.

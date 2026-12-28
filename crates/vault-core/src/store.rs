@@ -96,6 +96,15 @@ pub fn list_backups(path: &Path) -> Result<Vec<PathBuf>, StoreError> {
         .collect())
 }
 
+/// Delete every backup of `path`. Returns how many there were.
+pub fn delete_backups(path: &Path) -> Result<usize, StoreError> {
+    let backups = list_backups(path)?;
+    for backup in &backups {
+        fs::remove_file(backup)?;
+    }
+    Ok(backups.len())
+}
+
 /// A backup's position in time: its timestamp, then a counter that orders
 /// several backups made within the same millisecond.
 type BackupKey = (String, u32);
@@ -381,6 +390,11 @@ mod tests {
         write(&b, b"b1", Some(&fb), 1).unwrap();
         assert_eq!(list_backups(&a).unwrap().len(), 1);
         assert_eq!(fs::read(&list_backups(&b).unwrap()[0]).unwrap(), b"b0");
+
+        assert_eq!(delete_backups(&a).unwrap(), 1);
+        assert!(list_backups(&a).unwrap().is_empty());
+        assert_eq!(list_backups(&b).unwrap().len(), 1, "b's are untouched");
+        assert_eq!(fs::read(&a).unwrap(), b"a1");
     }
 
     #[cfg(unix)]

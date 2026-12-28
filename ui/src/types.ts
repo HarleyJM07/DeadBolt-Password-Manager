@@ -231,6 +231,7 @@ export interface ApiError {
     | "changedOnDisk"
     | "alreadyExists"
     | "invalid"
+    | "weakPassword"
     | "quickUnlockInvalid"
     | "quickUnlockNotReady"
     | "cancelled"

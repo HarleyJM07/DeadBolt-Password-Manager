@@ -200,13 +200,22 @@ impl AppState {
     /// Drop the decrypted vault and clear our clipboard contents. Returns
     /// whether a vault was unlocked.
     pub fn lock(&self) -> bool {
-        let was_unlocked = {
-            let mut inner = self.lock_inner();
-            inner.pending_import = None;
-            inner.session.take().is_some()
-        };
+        let was_unlocked = self.drop_session();
         self.clipboard.clear_if_ours(None);
         was_unlocked
+    }
+
+    /// Lock because the process is about to end. Waits for a save in
+    /// progress, and may pause briefly to let the clipboard clear.
+    pub fn lock_before_exit(&self) {
+        self.drop_session();
+        self.clipboard.clear_before_exit();
+    }
+
+    fn drop_session(&self) -> bool {
+        let mut inner = self.lock_inner();
+        inner.pending_import = None;
+        inner.session.take().is_some()
     }
 
     /// Record user activity, postponing auto-lock.
@@ -400,6 +409,19 @@ mod tests {
             wall: SystemTime::now() - Duration::from_secs(3600),
         };
         assert!(after_suspend.idle_at_least(limit));
+    }
+
+    #[test]
+    fn exiting_drops_the_session() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
+        let state = AppState::load(None, None);
+        state.set_session(session, UnlockMethod::Password).unwrap();
+        state.lock_before_exit();
+        assert!(!state.is_unlocked());
     }
 
     fn make_idle(state: &AppState) {

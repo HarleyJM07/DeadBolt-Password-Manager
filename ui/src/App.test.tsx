@@ -28,6 +28,7 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
     app_status: () => status({ state }),
     "plugin:dialog|save": "/home/me/passwords", // no extension typed
     create_vault: () => void (state = "unlocked"),
+    password_strength: 3,
     create_recovery_key: "AAAA-BBBB-CCCC",
   });
   const user = userEvent.setup();
@@ -47,7 +48,7 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
   await user.type(screen.getByLabelText("Confirm master password"), " but longer");
   await user.click(create);
   expect(backend.args("create_vault")).toEqual([
-    { path: "/home/me/passwords.vault", password: "short but longer" },
+    { path: "/home/me/passwords.vault", password: "short but longer", acceptWeak: false },
   ]);
 
   await user.click(await screen.findByRole("button", { name: "Create recovery key" }));
@@ -60,6 +61,36 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
   await screen.findByText("Nothing here.");
   expect(document.body.textContent).not.toContain("AAAA-BBBB-CCCC");
   expect(backend.unexpected).toEqual([]);
+});
+
+test("a weak master password is only used if the user insists", async () => {
+  const backend = mockBackend({
+    app_status: status({ state: "noVault" }),
+    "plugin:dialog|save": "/home/me/passwords.vault",
+    password_strength: ({ password }: Record<string, unknown>) => (password === "password" ? 0 : 1),
+    create_vault: fails("other", "stop here"),
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  const create = await screen.findByRole("button", { name: "Create vault" });
+  await user.click(screen.getByRole("button", { name: "Choose location…" }));
+  await user.type(screen.getByLabelText("Master password"), "password");
+  await user.type(screen.getByLabelText("Confirm master password"), "password1");
+  await screen.findByText(/Very weak/);
+  const accept = () => screen.getByRole("checkbox", { name: "Use this weak password anyway" });
+  await user.click(accept());
+
+  // Accepting one password says nothing about the next.
+  await user.type(screen.getByLabelText("Master password"), "1");
+  await screen.findByText(/Strength: Weak/);
+  expect(accept()).toHaveProperty("checked", false);
+  expect(create).toHaveProperty("disabled", true);
+  await user.click(accept());
+  await user.click(create);
+  await screen.findByText("stop here");
+  expect(backend.args("create_vault")).toEqual([
+    { path: "/home/me/passwords.vault", password: "password1", acceptWeak: true },
+  ]);
 });
 
 test("when Rust locks the vault, everything it held leaves the page", async () => {
@@ -106,7 +137,8 @@ test("after a recovery unlock, nothing is shown until a new password is set", as
   const backend = mockBackend({
     ...MAIN_SCREEN,
     app_status: () => status({ mustChangePassword }),
-    change_master_password: () => void (mustChangePassword = false),
+    change_master_password: () => ((mustChangePassword = false), "NEWK-EYYY"),
+    password_strength: 4,
   });
   const user = userEvent.setup();
   render(<App />);
@@ -117,8 +149,16 @@ test("after a recovery unlock, nothing is shown until a new password is set", as
   await user.type(screen.getByLabelText("New master password"), "a new password");
   await user.type(screen.getByLabelText("Confirm new password"), "a new password");
   await user.click(screen.getByRole("button", { name: "Change password" }));
+
+  // The key that was used is replaced: the new one must be saved first.
+  await screen.findByText("NEWK-EYYY");
+  expect(backend.args("list_entries")).toEqual([]);
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByText("Nothing here.");
-  expect(backend.args("change_master_password")).toEqual([{ current: null, newPassword: "a new password" }]);
+  expect(backend.args("change_master_password")).toEqual([
+    { current: null, newPassword: "a new password", acceptWeak: false },
+  ]);
 });
 
 test("a file changed by another program is only overwritten when the user says so", async () => {

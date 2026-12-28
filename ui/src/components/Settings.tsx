@@ -8,9 +8,9 @@ import {
 } from "../types";
 import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
-import ExportBackup from "./Export";
+import ExportBackup, { EarlierVersions } from "./Export";
 import Updates from "./Updates";
-import { ConfirmButton, GroupRow, focusOnMount, useReturnFocus } from "./a11y";
+import { GroupRow, focusOnMount, useReturnFocus } from "./a11y";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
 const CLIPBOARD = [0, 10, 20, 30, 45, 60, 90, 120, 300];
@@ -40,7 +40,7 @@ function MasterPassword({ onChanged }: { onChanged: () => void }) {
       )}
       {/* Always there: screen readers only announce changes to a region they know. */}
       <span className="muted small" role="status">
-        {done && " Password changed"}
+        {done && " Password changed. If someone else may know the old one, also delete earlier versions under Backup."}
       </span>
     </GroupRow>
   );
@@ -145,10 +145,76 @@ function UnlockTime({ onChanged, onError }: { onChanged: () => void; onError: (e
   );
 }
 
-function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
+/** Replacing or removing the recovery key re-encrypts the vault, which takes the master password. */
+function RevokeRecoveryKey({
+  replace,
+  onDone,
+  onCancel,
+}: {
+  replace: boolean;
+  /** `key` is the new one, if replacing. */
+  onDone: (key: string | null) => void;
+  onCancel: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (replace) {
+        onDone(await api.replaceRecoveryKey(password));
+      } else {
+        await api.removeRecoveryKey(password);
+        onDone(null);
+      }
+    } catch (err) {
+      setError(
+        isApiError(err) && err.kind === "wrongPassword" ? "Your master password is wrong." : errorMessage(err),
+      );
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="change-password" onSubmit={submit}>
+      <p className="hint">
+        {replace
+          ? "Your old recovery key will stop working."
+          : "Your recovery key will stop working. A forgotten master password then means the vault is lost."}
+      </p>
+      <label htmlFor="recovery-pw">Master password</label>
+      <input
+        id="recovery-pw"
+        type="password"
+        autoComplete="current-password"
+        autoFocus
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      {error && <p className="error" role="alert">{error}</p>}
+      <p className="hint muted">This turns off quick unlock; turn it on again afterwards.</p>
+      <div className="row end">
+        <button type="button" className="link" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={!password || busy}>
+          {replace ? "Replace recovery key" : "Remove recovery key"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function RecoveryKeySetting({ onChanged, onError }: { onChanged: () => void; onError: (e: unknown) => void }) {
   const [has, setHas] = useState<boolean | null>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const createButton = useReturnFocus(shown !== null);
+  const [revoking, setRevoking] = useState<"replace" | "remove" | null>(null);
+  const createButton = useReturnFocus(shown !== null || revoking !== null);
 
   const refresh = useCallback(() => {
     api.hasRecoveryKey().then(setHas).catch(onError);
@@ -156,18 +222,8 @@ function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
   useEffect(refresh, [refresh]);
 
   const create = async () => {
-    if (has && !window.confirm("Replace your recovery key? The old one will stop working.")) return;
     try {
       setShown(await api.createRecoveryKey());
-    } catch (e) {
-      onError(e);
-    }
-  };
-  const remove = async () => {
-    try {
-      await api.removeRecoveryKey();
-      createButton.current?.focus();
-      refresh();
     } catch (e) {
       onError(e);
     }
@@ -184,6 +240,17 @@ function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
             refresh();
           }}
         />
+      ) : revoking ? (
+        <RevokeRecoveryKey
+          replace={revoking === "replace"}
+          onDone={(key) => {
+            setShown(key);
+            setRevoking(null);
+            refresh();
+            onChanged();
+          }}
+          onCancel={() => setRevoking(null)}
+        />
       ) : (
         <>
           <p className="hint muted" id="recovery-status">
@@ -192,17 +259,13 @@ function RecoveryKeySetting({ onError }: { onError: (e: unknown) => void }) {
               : "Not set. Without one, a forgotten master password means the vault is lost."}
           </p>
           <div className="row">
-            <button type="button" ref={createButton} onClick={create}>
+            <button type="button" ref={createButton} onClick={has ? () => setRevoking("replace") : create}>
               {has ? "Replace…" : "Create recovery key"}
             </button>
             {has && (
-              <ConfirmButton
-                label="Remove"
-                question="Remove it?"
-                confirmLabel="Remove"
-                className="link"
-                onConfirm={remove}
-              />
+              <button type="button" className="link" onClick={() => setRevoking("remove")}>
+                Remove…
+              </button>
             )}
           </div>
         </>
@@ -374,7 +437,7 @@ export default function Settings({
 
       <MasterPassword onChanged={() => setQuickUnlockKey((k) => k + 1)} />
       <UnlockTime onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
-      <RecoveryKeySetting onError={onError} />
+      <RecoveryKeySetting onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
       <QuickUnlock
         key={quickUnlockKey}
         days={settings.quickUnlockDays}
@@ -386,6 +449,7 @@ export default function Settings({
       </GroupRow>
       <GroupRow label="Backup">
         <ExportBackup />
+        <EarlierVersions onError={onError} />
       </GroupRow>
       <GroupRow label="Updates">
         <Updates enabled={settings.checkForUpdates} onToggle={(checkForUpdates) => update({ checkForUpdates })} />
