@@ -9,12 +9,14 @@ pub mod keystore;
 #[cfg(target_os = "linux")]
 mod linux;
 mod locked;
+mod private_file;
 #[cfg(windows)]
 mod windows;
 
 pub use handles::keep_files_from_children;
 pub use harden::harden_process;
 pub use locked::LockedBytes;
+pub use private_file::create_private_file;
 
 /// Something that should lock the vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

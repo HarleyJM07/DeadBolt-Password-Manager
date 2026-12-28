@@ -54,13 +54,13 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 ## 2. Other users on the same computer
 
 **Protections**
-- On Linux the vault, its backups, `config.json` and `quick-unlock.json` are created readable only by you (0600, folders 0700). On Windows they live under your profile, which other users can't read.
+- On Linux the vault, its backups, `config.json` and `quick-unlock.json` are created readable only by you (0600, folders 0700). On Windows, `config.json` and `quick-unlock.json` live under your profile, which other users can't read, and the vault, its backups and exports are readable only by you and administrators wherever they are on a local drive.
 - Other users can't read the app's memory, your clipboard, or your Secret Service (Linux) or Windows Hello keys.
 - In release builds on Linux the app process is marked non-dumpable: a crash writes no core file with decrypted secrets, and even processes running as *you* can't attach a debugger to it or read its memory through `/proc` (root still can).
 - On Windows, your other programs can't open DeadBolt's process to read or change its memory, or lift that restriction. This raises the bar rather than closing the door: administrators can get around it, and so can malware running as you, for example by tampering with DeadBolt before it starts.
 
 **Residual risks**
-- A vault saved somewhere world-readable by your own choice (a shared folder) is only as safe as case 1.
+- On Windows, a vault on a network or removable drive is readable by whoever can read its folder, which makes it only as safe as case 1. So are a vault and backups written by version 0.3.1 or earlier outside your profile: the vault until it is next saved, old backups until they are replaced or deleted.
 - `config.json` names the last vault's path; `quick-unlock.json` lists enrolled vault IDs and enrollment times. Neither holds anything that unlocks a vault.
 
 ## 3. Update server and network

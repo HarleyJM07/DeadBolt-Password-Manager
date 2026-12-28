@@ -58,7 +58,7 @@ Update details:
 
 ### Proposed crate/workspace layout
 - `crates/vault-core`: crypto, the file format, the vault model and import/export. It has **no Tauri dependency**, so it can be unit-tested and fuzzed on its own.
-- `crates/platform`: OS integrations (lock and sleep events, keystore, locked memory, process hardening). The only crate allowed `unsafe`, for Win32 FFI and locked memory. Clipboard handling lives in `src-tauri` (`arboard`).
+- `crates/platform`: OS integrations (lock and sleep events, keystore, locked memory, process hardening, private files). The only crate allowed `unsafe`, for Win32 FFI and locked memory. Clipboard handling lives in `src-tauri` (`arboard`).
 - `src-tauri`: the Tauri app, IPC commands, the app state machine and the updater.
 - `ui/`: the React + TypeScript frontend (Vite).
 
@@ -206,6 +206,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ### Vault file safety
 - **Atomic writes:** write to a newly created `<name>.tmp` (anything already there is removed, never written through), fsync, rename over the original, then fsync the directory (Linux).
+- **Private files:** the vault, its backups and exports are created for this user only: mode 0600 on Unix; on a local Windows drive, an access list of its own (this user, administrators, SYSTEM) instead of the folder's. Every save creates a new file, so this also applies to older vaults from their next save. Network and removable drives keep the folder's access list, because the user can have another ID there and would be locked out.
 - **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file. Settings can delete them all, for when an old password or recovery key may be known to someone else.
 - Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
 - The app's own files (`config.json`, `quick-unlock.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).

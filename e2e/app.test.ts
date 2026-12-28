@@ -6,7 +6,8 @@
 // Never copies to the clipboard: on a developer's machine that is the real one.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -94,6 +95,16 @@ step("the vault file holds nothing readable", async () => {
   assert.ok(bytes.startsWith("PWMVAULT"));
   for (const text of [SECRET, PASSWORD, "Example Mail", "someone@example.com"]) {
     assert.ok(!bytes.includes(text), `${text} is not in the file`);
+  }
+});
+
+step("other users can't read the vault file", async () => {
+  if (process.platform === "win32") {
+    // "(I)" marks access inherited from the folder.
+    const access = execFileSync("icacls", [vault], { encoding: "utf8" });
+    assert.ok(access.includes("(F)") && !access.includes("(I)"), access);
+  } else {
+    assert.equal(statSync(vault).mode & 0o777, 0o600);
   }
 });
 

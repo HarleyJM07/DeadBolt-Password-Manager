@@ -11,6 +11,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -229,13 +230,28 @@ fn split(path: &Path) -> Result<(&Path, &str), StoreError> {
     Ok((dir, name))
 }
 
-/// Create a file readable only by the current user on Unix. Anything already
+/// Creates a file that must not exist yet, for writing by this user only.
+pub type FileCreator = fn(&Path) -> io::Result<File>;
+
+static FILE_CREATOR: OnceLock<FileCreator> = OnceLock::new();
+
+/// Choose how vault files and backups are created, for access rules that
+/// need OS calls (Windows). Without one, they are private only on Unix.
+/// Only the first call counts; make it at startup.
+pub fn set_file_creator(creator: FileCreator) {
+    let _ = FILE_CREATOR.set(creator);
+}
+
+/// Create a file readable only by the current user. Anything already
 /// there is removed rather than reused: a leftover would keep its looser
 /// permissions, and a planted symlink would redirect the write.
 fn open_private(path: &Path) -> io::Result<File> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
+    }
+    if let Some(create) = FILE_CREATOR.get() {
+        return create(path);
     }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);

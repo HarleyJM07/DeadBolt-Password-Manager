@@ -59,6 +59,7 @@ pub fn run() {
         }
     }
     key_memory::install();
+    vault_core::store::set_file_creator(platform::create_private_file);
     tauri::Builder::default()
         .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
