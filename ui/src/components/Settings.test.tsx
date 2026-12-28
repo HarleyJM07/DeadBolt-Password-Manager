@@ -65,14 +65,86 @@ test("an unlock time that changes nothing says so and leaves quick unlock alone"
 });
 
 test("a backup is exported with its own password, to a .vault file", async () => {
-  const { backend, user } = await open({ "plugin:dialog|save": "/media/usb/backup", export_backup: null });
+  const { backend, user } = await open({
+    choose_file: "/media/usb/backup.vault",
+    export_backup: null,
+    password_strength: 3,
+  });
   await user.click(screen.getByRole("button", { name: "Export encrypted backup…" }));
+  await user.type(screen.getByLabelText("Your master password"), "right");
   await user.type(screen.getByLabelText("Backup password"), "backup password");
   await user.type(screen.getByLabelText("Confirm backup password"), "backup password{Enter}");
   await screen.findByText("Backup saved and checked: /media/usb/backup.vault");
+  expect(backend.args("choose_file")).toEqual([{ purpose: "exportBackup" }]);
   expect(backend.args("export_backup")).toEqual([
-    { path: "/media/usb/backup.vault", password: "backup password" },
+    { master: "right", password: "backup password", acceptWeak: false },
   ]);
+});
+
+test("replacing or removing the recovery key needs the right password", async () => {
+  let has = true;
+  const checked = (result: () => unknown) => ({ password }: Record<string, unknown>) => {
+    if (password !== "right") throw apiError("wrongPassword");
+    return result();
+  };
+  const { backend, user } = await open({
+    has_recovery_key: () => has,
+    replace_recovery_key: checked(() => "NEWK-EYYY"),
+    remove_recovery_key: checked(() => void (has = false)),
+  });
+  const password = () => screen.getByLabelText("Master password", { selector: "input" });
+  await user.click(row("Recovery key").getByRole("button", { name: "Replace…" }));
+  await user.type(password(), "wrong{Enter}");
+  await screen.findByText("Your master password is wrong.");
+  await user.clear(password());
+  await user.type(password(), "right{Enter}");
+  await screen.findByText("NEWK-EYYY");
+  await waitFor(() => expect(backend.args("quick_unlock_status")).toHaveLength(2));
+  await user.click(screen.getByRole("checkbox", { name: /written down/ }));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+
+  await user.click(row("Recovery key").getByRole("button", { name: "Remove…" }));
+  await user.type(password(), "right{Enter}");
+  await screen.findByRole("button", { name: "Create recovery key" });
+  expect(backend.args("remove_recovery_key")).toEqual([{ password: "right" }]);
+});
+
+test("turning on quick unlock needs the master password", async () => {
+  let enabled = false;
+  const { backend, user } = await open({
+    quick_unlock_status: () => ({ available: "secretService", enabled, ready: enabled }),
+    enable_quick_unlock: ({ password }: Record<string, unknown>) => {
+      if (password === "cancel") throw apiError("cancelled");
+      if (password !== "right") throw apiError("wrongPassword");
+      enabled = true;
+    },
+    disable_quick_unlock: () => void (enabled = false),
+  });
+  const box = () => screen.getByRole("checkbox", { name: /Unlock with/ });
+  const password = () => screen.findByLabelText("Master password", { selector: "input" });
+  await user.click(box());
+  expect(backend.args("enable_quick_unlock")).toHaveLength(0);
+  await user.type(await password(), "wrong{Enter}");
+  await screen.findByText("Your master password is wrong.");
+  // Closing the OS prompt just closes the form.
+  await user.clear(await password());
+  await user.type(await password(), "cancel{Enter}");
+  await waitFor(() => expect(box()).toHaveProperty("checked", false));
+
+  await user.click(box());
+  await user.type(await password(), "right{Enter}");
+  await screen.findByLabelText("Require the master password every");
+  await user.click(box());
+  await waitFor(() => expect(box()).toHaveProperty("checked", false));
+  expect(backend.args("disable_quick_unlock")).toHaveLength(1);
+});
+
+test("earlier versions are deleted only after asking", async () => {
+  const { backend, user } = await open({ delete_backups: 10 });
+  await user.click(screen.getByRole("button", { name: "Delete earlier versions…" }));
+  expect(backend.args("delete_backups")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Delete copies" }));
+  await screen.findByText("Deleted 10 earlier versions");
 });
 
 test("an import adds nothing until confirmed, then says to delete the export", async () => {
@@ -86,7 +158,7 @@ test("an import adds nothing until confirmed, then says to delete the export", a
     notes: { totpAsCustomField: 1, passkeysDropped: 0, passwordHistoryDropped: 0, linkedFieldsDropped: 0 },
   };
   const { backend, onImported, user } = await open({
-    "plugin:dialog|open": "/tmp/export.json",
+    choose_file: "/tmp/export.json",
     import_preview: preview,
     import_commit: 3,
     import_cancel: null,

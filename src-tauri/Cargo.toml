@@ -25,6 +25,7 @@ vault-core = { path = "../crates/vault-core" }
 platform = { path = "../crates/platform" }
 zeroize = "1.9.2"
 tauri-plugin-updater = "2.14.1"
+zxcvbn = { version = "3.1.2", default-features = false }
 
 [lints]
 workspace = true

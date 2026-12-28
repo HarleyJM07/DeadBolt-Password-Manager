@@ -122,7 +122,7 @@ export function FolderSidebar({
         </div>
       )}
       {editing && (
-        <form className="folder-form" onSubmit={submit}>
+        <form className="folder-form" autoComplete="off" onSubmit={submit}>
           <input
             autoFocus
             aria-label={editing.mode === "new" ? "Folder name" : "New name"}

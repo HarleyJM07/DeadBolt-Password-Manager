@@ -104,34 +104,42 @@ impl UnlockedVault {
         self.header.recovery_wrap.is_some()
     }
 
-    /// Create a recovery key, replacing any existing one, and save. Show
-    /// the result to the user once; it can't be retrieved again. On
-    /// failure, the old key (if any) stays in effect.
+    /// Create the vault's first recovery key and save. Show the result to
+    /// the user once; it can't be retrieved again. Fails if there is one
+    /// already: see [`Self::replace_recovery_key`].
     pub fn create_recovery_key(&mut self) -> Result<RecoveryKey, Error> {
+        if self.has_recovery_key() {
+            return Err(Error::RecoveryKeyExists);
+        }
         let key = RecoveryKey::generate().map_err(FormatError::from)?;
         self.set_recovery_key(&key)?;
         Ok(key)
     }
 
     fn set_recovery_key(&mut self, key: &RecoveryKey) -> Result<(), Error> {
-        let kek = key
-            .derive_kek(&self.header.vault_id)
-            .map_err(FormatError::from)?;
         let mut header = self.header.clone();
-        header.recovery_wrap =
-            Some(crypto::wrap_key(&kek, &self.key, WrapKind::Recovery).map_err(FormatError::from)?);
+        header.recovery_wrap = Some(recovery_wrap(&header, key, &self.key)?);
         self.write(&header, Some(self.fingerprint))?;
         self.header = header;
         Ok(())
     }
 
-    /// Remove the recovery key and save.
-    pub fn remove_recovery_key(&mut self) -> Result<(), Error> {
-        let mut header = self.header.clone();
-        header.recovery_wrap = None;
-        self.write(&header, Some(self.fingerprint))?;
-        self.header = header;
-        Ok(())
+    /// Replace the recovery key and save, with a new vault key so the old
+    /// one is worthless even together with an older copy of the file.
+    /// `password` must be the current master password. On failure, the old
+    /// key stays in effect. Quick unlock stops working.
+    pub fn replace_recovery_key(&mut self, password: &str) -> Result<RecoveryKey, Error> {
+        self.check_password(password)?;
+        let key = RecoveryKey::generate().map_err(FormatError::from)?;
+        self.rotate_vault_key(password, self.header.kdf, Some(&key))?;
+        Ok(key)
+    }
+
+    /// Remove the recovery key and save. Otherwise like
+    /// [`Self::replace_recovery_key`].
+    pub fn remove_recovery_key(&mut self, password: &str) -> Result<(), Error> {
+        self.check_password(password)?;
+        self.rotate_vault_key(password, self.header.kdf, None)
     }
 
     /// Wrap the vault key for quick unlock under a secret kept by the OS
@@ -177,6 +185,11 @@ impl UnlockedVault {
         &self.header
     }
 
+    /// Of the file as last read or written: names this version of it.
+    pub fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint
+    }
+
     pub fn vault(&self) -> &Vault {
         &self.vault
     }
@@ -213,25 +226,86 @@ impl UnlockedVault {
         if self.header.kdf == kdf {
             return Ok(false);
         }
-        self.change_password(password, kdf)?;
+        // The password stays valid, so nothing is being revoked and the
+        // vault key (and with it the recovery key) can stay too.
+        let mut header = self.header.clone();
+        header.set_password(&self.key, password, kdf)?;
+        self.write(&header, Some(self.fingerprint))?;
+        self.header = header;
         Ok(true)
     }
 
-    /// Change the master password and save. On failure, the old password
-    /// stays in effect both in memory and on disk.
-    pub fn change_password(&mut self, new_password: &str, kdf: KdfParams) -> Result<(), Error> {
+    /// Change the master password and save, with a new vault key: whoever
+    /// knew the old password could have taken the old vault key from any
+    /// earlier copy of the file. On failure, the old password stays in
+    /// effect both in memory and on disk.
+    ///
+    /// If the vault has a recovery key, it stops working and its
+    /// replacement is returned, to show to the user once. It can't be
+    /// carried over: only its holder can derive the KEK for the new wrap.
+    pub fn change_password(
+        &mut self,
+        new_password: &str,
+        kdf: KdfParams,
+    ) -> Result<Option<RecoveryKey>, Error> {
+        let recovery = if self.has_recovery_key() {
+            Some(RecoveryKey::generate().map_err(FormatError::from)?)
+        } else {
+            None
+        };
+        self.rotate_vault_key(new_password, kdf, recovery.as_ref())?;
+        Ok(recovery)
+    }
+
+    /// Re-encrypt the vault under a new vault key, wrapped only for
+    /// `password` and `recovery`, and save. Every earlier credential, and
+    /// any vault key taken from an older copy, stops opening the vault.
+    fn rotate_vault_key(
+        &mut self,
+        password: &str,
+        kdf: KdfParams,
+        recovery: Option<&RecoveryKey>,
+    ) -> Result<(), Error> {
+        let key = SecretKey::generate().map_err(FormatError::from)?;
         let mut header = self.header.clone();
-        header.set_password(&self.key, new_password, kdf)?;
-        self.write(&header, Some(self.fingerprint))?;
+        header.set_password(&key, password, kdf)?;
+        header.recovery_wrap = recovery
+            .map(|r| recovery_wrap(&header, r, &key))
+            .transpose()?;
+        let bytes = format::seal(&header, &key, &self.vault.to_bytes()?)?;
+        self.store(&bytes, Some(self.fingerprint))?;
         self.header = header;
+        self.key = key;
         Ok(())
+    }
+
+    /// Delete the rolling backups, which open with the credentials they
+    /// were made under. Returns how many were deleted.
+    pub fn delete_backups(&self) -> Result<usize, Error> {
+        Ok(store::delete_backups(&self.path)?)
     }
 
     fn write(&mut self, header: &VaultHeader, expected: Option<Fingerprint>) -> Result<(), Error> {
         let bytes = format::seal(header, &self.key, &self.vault.to_bytes()?)?;
-        self.fingerprint = store::write(&self.path, &bytes, expected.as_ref(), self.backups)?;
+        self.store(&bytes, expected)
+    }
+
+    fn store(&mut self, bytes: &[u8], expected: Option<Fingerprint>) -> Result<(), Error> {
+        self.fingerprint = store::write(&self.path, bytes, expected.as_ref(), self.backups)?;
         Ok(())
     }
+}
+
+/// `vault_key` wrapped for the holder of `recovery`.
+fn recovery_wrap(
+    header: &VaultHeader,
+    recovery: &RecoveryKey,
+    vault_key: &SecretKey,
+) -> Result<WrappedKey, Error> {
+    let kek = recovery
+        .derive_kek(&header.vault_id)
+        .map_err(FormatError::from)?;
+    Ok(crypto::wrap_key(&kek, vault_key, WrapKind::Recovery).map_err(FormatError::from)?)
 }
 
 /// Write an encrypted copy of `vault` to `path` (SPEC.md §8, "Export"): a
@@ -365,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_key_unlocks_and_survives_password_change() {
+    fn recovery_key_unlocks_and_is_replaced_by_a_password_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("my.vault");
         let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
@@ -388,24 +462,111 @@ mod tests {
             Err(Error::WrongRecoveryKey)
         ));
 
-        // The usual recovery flow: set a new password. The key still works,
-        // and so does the new password.
-        r.change_password("brand new password", kdf()).unwrap();
-        assert!(UnlockedVault::open_with_recovery_key(&path, &key, 0).is_ok());
-        assert!(UnlockedVault::open(&path, "brand new password", 0).is_ok());
+        let stale = |key: &RecoveryKey| {
+            matches!(
+                UnlockedVault::open_with_recovery_key(&path, key, 0),
+                Err(Error::WrongRecoveryKey)
+            )
+        };
 
-        // Rotating replaces it; removing turns it off.
-        let rotated = r.create_recovery_key().unwrap();
+        // The usual recovery flow: set a new password. That hands out a new
+        // recovery key too.
+        const NEW: &str = "brand new password";
+        let second = r.change_password(NEW, kdf()).unwrap().expect("had one");
+        assert!(stale(&key));
+        assert!(UnlockedVault::open_with_recovery_key(&path, &second, 0).is_ok());
+        assert!(UnlockedVault::open(&path, NEW, 0).is_ok());
+
+        // Replacing or removing it needs the password.
         assert!(matches!(
-            UnlockedVault::open_with_recovery_key(&path, &key, 0),
-            Err(Error::WrongRecoveryKey)
+            r.create_recovery_key(),
+            Err(Error::RecoveryKeyExists)
         ));
+        for wrong in [
+            r.replace_recovery_key("a typo").map(|_| ()),
+            r.remove_recovery_key("a typo"),
+        ] {
+            assert!(matches!(wrong, Err(Error::WrongPassword)));
+        }
+        let rotated = r.replace_recovery_key(NEW).unwrap();
+        assert!(stale(&second));
         assert!(UnlockedVault::open_with_recovery_key(&path, &rotated, 0).is_ok());
-        r.remove_recovery_key().unwrap();
+        r.remove_recovery_key(NEW).unwrap();
+        assert!(UnlockedVault::open(&path, NEW, 0).is_ok());
         assert!(matches!(
             UnlockedVault::open_with_recovery_key(&path, &rotated, 0),
             Err(Error::NoRecoveryKey)
         ));
+    }
+
+    /// The payload of the file at `path` opened with `key`, if it fits.
+    fn opens(path: &Path, key: &SecretKey) -> bool {
+        format::parse(&std::fs::read(path).unwrap())
+            .unwrap()
+            .open(key)
+            .is_ok()
+    }
+
+    /// Someone who had the old password (or recovery key) and any earlier
+    /// copy of the file, such as a rolling backup, has the old vault key.
+    #[test]
+    fn revoked_credentials_and_an_old_copy_do_not_open_the_current_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 5).unwrap();
+        let recovery = v.create_recovery_key().unwrap();
+        add_login(&mut v, "before");
+        v.save().unwrap();
+
+        const NEW: &str = "a new password";
+        v.change_password(NEW, kdf()).unwrap();
+        let backup = store::list_backups(&path).unwrap().pop().unwrap();
+        let old = UnlockedVault::open(&backup, PW, 0).unwrap();
+        assert!(opens(&backup, &old.key));
+        assert!(!opens(&path, &old.key), "old password");
+        let old = UnlockedVault::open_with_recovery_key(&backup, &recovery, 0).unwrap();
+        assert!(!opens(&path, &old.key), "old recovery key");
+
+        // The open session carries on under the new key.
+        add_login(&mut v, "after");
+        v.save().unwrap();
+        assert_eq!(
+            UnlockedVault::open(&path, NEW, 0).unwrap().vault(),
+            v.vault()
+        );
+
+        let rotations: [fn(&mut UnlockedVault); 2] = [
+            |v| drop(v.replace_recovery_key(NEW).unwrap()),
+            |v| v.remove_recovery_key(NEW).unwrap(),
+        ];
+        for rotate in rotations {
+            let old = UnlockedVault::open(&path, NEW, 0).unwrap();
+            rotate(&mut v);
+            assert!(!opens(&path, &old.key), "replaced or removed recovery key");
+        }
+
+        assert_eq!(v.delete_backups().unwrap(), 5);
+        assert!(store::list_backups(&path).unwrap().is_empty());
+        assert!(UnlockedVault::open(&path, NEW, 0).is_ok());
+    }
+
+    #[test]
+    fn a_failed_password_change_keeps_the_old_password_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my.vault");
+        let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
+        let recovery = v.create_recovery_key().unwrap();
+        let ours = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"changed by something else").unwrap();
+        assert!(matches!(
+            v.change_password("a new password", kdf()),
+            Err(Error::Store(StoreError::ChangedOnDisk))
+        ));
+        std::fs::write(&path, ours).unwrap();
+        add_login(&mut v, "still works");
+        v.save().unwrap();
+        assert!(UnlockedVault::open(&path, PW, 0).is_ok());
+        assert!(UnlockedVault::open_with_recovery_key(&path, &recovery, 0).is_ok());
     }
 
     /// The fixed key in `tests/vectors/v1_recovery.vault`.
@@ -579,7 +740,7 @@ mod tests {
         let path = dir.path().join("my.vault");
         let mut v = UnlockedVault::create(&path, PW, kdf(), 0).unwrap();
         add_login(&mut v, "kept");
-        v.change_password("new password", kdf()).unwrap();
+        assert!(v.change_password("new password", kdf()).unwrap().is_none());
 
         assert!(matches!(
             UnlockedVault::open(&path, PW, 0),

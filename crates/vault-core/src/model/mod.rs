@@ -7,6 +7,7 @@
 mod entry;
 mod summary;
 
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 use serde::{Deserialize, Serialize};
@@ -70,7 +71,11 @@ impl Vault {
     /// Decode and validate a decrypted payload.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let mut reader = bytes;
-        let vault: Self = ciborium::from_reader(&mut reader)
+        // Every string passes through this buffer, so wipe it. Large enough
+        // for any of them to pass in one piece: longer ones are collected in
+        // a growing String, which frees old copies without wiping them.
+        let mut scratch = Zeroizing::new(vec![0; bytes.len()]);
+        let vault: Self = ciborium::de::from_reader_with_buffer(&mut reader, &mut scratch)
             .map_err(|_| ModelError::Malformed("invalid CBOR or schema"))?;
         if !reader.is_empty() {
             return Err(ModelError::Malformed("trailing bytes"));
@@ -98,31 +103,35 @@ impl Vault {
     /// Structural invariants, checked on load so a bad payload can't put the
     /// vault in a state the editing methods would never produce.
     fn validate(&self) -> Result<(), ModelError> {
-        let mut folder_ids = std::collections::HashSet::new();
+        let mut parents = HashMap::with_capacity(self.folders.len());
         for folder in &self.folders {
-            if !folder_ids.insert(folder.id) {
+            if parents.insert(folder.id, folder.parent_id).is_some() {
                 return Err(ModelError::Malformed("duplicate folder id"));
             }
             if folder.name.trim().is_empty() {
                 return Err(ModelError::EmptyFolderName);
             }
         }
+        // Walk up from each folder, stopping at one already known to reach
+        // the top. Every folder is passed once, so deep nesting stays cheap.
+        let mut rooted = HashSet::with_capacity(self.folders.len());
         for folder in &self.folders {
-            if let Some(parent) = folder.parent_id {
-                if !folder_ids.contains(&parent) {
-                    return Err(ModelError::UnknownFolder);
-                }
-                if self.is_descendant_or_self(parent, folder.id) {
+            let mut path = HashSet::new();
+            let mut current = Some(folder.id);
+            while let Some(id) = current.filter(|id| !rooted.contains(id)) {
+                if !path.insert(id) {
                     return Err(ModelError::FolderCycle);
                 }
+                current = *parents.get(&id).ok_or(ModelError::UnknownFolder)?;
             }
+            rooted.extend(path);
         }
-        let mut entry_ids = std::collections::HashSet::new();
+        let mut entry_ids = HashSet::new();
         for entry in &self.entries {
             if !entry_ids.insert(entry.id) {
                 return Err(ModelError::Malformed("duplicate entry id"));
             }
-            if entry.folder_id.is_some_and(|f| !folder_ids.contains(&f)) {
+            if entry.folder_id.is_some_and(|f| !parents.contains_key(&f)) {
                 return Err(ModelError::UnknownFolder);
             }
             validate_content(&entry.content)?;

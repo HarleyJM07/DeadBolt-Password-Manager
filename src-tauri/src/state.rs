@@ -14,6 +14,8 @@ use vault_core::{UnlockedVault, unix_now};
 
 use crate::clipboard::SecretClipboard;
 use crate::error::{ApiError, ApiResult};
+use crate::files::ChosenFiles;
+use crate::history::History;
 use crate::quick_unlock::{self, Records};
 use crate::throttle::PasswordThrottle;
 
@@ -88,6 +90,7 @@ pub struct AppState {
     activity: Mutex<Activity>,
     pub clipboard: SecretClipboard,
     pub password_throttle: PasswordThrottle,
+    pub files: ChosenFiles,
 }
 
 #[derive(Debug)]
@@ -95,14 +98,20 @@ struct Inner {
     config: AppConfig,
     config_path: Option<PathBuf>,
     session: Option<UnlockedVault>,
+    /// How many times the vault was locked: see [`UnlockTicket`].
+    locks: u64,
     quick_unlock: Records,
     /// The vault (hex ID) unlocked with its master password during this
     /// run. Quick unlock only works for it: the password is always needed
     /// first after the app starts (SPEC.md §5).
     password_unlocked: Option<String>,
-    /// Unlocked with the recovery key: the UI must make the user set a new
-    /// master password before anything else (SPEC.md §5).
+    /// Unlocked with the recovery key: the user must set a new master
+    /// password, and until then nothing else works (SPEC.md §5).
     must_change_password: bool,
+    history: History,
+    /// The open file is an older version than one seen here before, and the
+    /// user hasn't said that is fine.
+    older_version: bool,
     /// A parsed import waiting for the user to confirm the preview. Holds
     /// secrets, so it is dropped on lock.
     pending_import: Option<ImportPlan>,
@@ -116,6 +125,12 @@ pub enum UnlockMethod {
     RecoveryKey,
 }
 
+/// Taken when an unlock starts, which can be many seconds before it is done.
+/// If the vault is locked in between, there is no session to drop yet, so
+/// [`AppState::set_session`] refuses the outdated ticket instead.
+#[derive(Debug, Clone, Copy)]
+pub struct UnlockTicket(u64);
+
 /// Everything needed to try quick unlock, gathered under the state lock.
 #[derive(Debug)]
 pub struct QuickUnlockPlan {
@@ -126,7 +141,11 @@ pub struct QuickUnlockPlan {
 }
 
 impl AppState {
-    pub fn load(config_path: Option<PathBuf>, quick_unlock_path: Option<PathBuf>) -> Self {
+    pub fn load(
+        config_path: Option<PathBuf>,
+        quick_unlock_path: Option<PathBuf>,
+        history_path: Option<PathBuf>,
+    ) -> Self {
         let config = config_path
             .as_deref()
             .and_then(|p| fs::read(p).ok())
@@ -137,14 +156,18 @@ impl AppState {
                 config,
                 config_path,
                 session: None,
+                locks: 0,
                 quick_unlock: Records::load(quick_unlock_path),
                 password_unlocked: None,
                 must_change_password: false,
+                history: History::load(history_path),
+                older_version: false,
                 pending_import: None,
             }),
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
             password_throttle: PasswordThrottle::default(),
+            files: ChosenFiles::default(),
         }
     }
 
@@ -177,12 +200,29 @@ impl AppState {
         self.lock_inner().session.is_some()
     }
 
+    /// Call before starting to unlock.
+    pub fn unlock_ticket(&self) -> UnlockTicket {
+        UnlockTicket(self.lock_inner().locks)
+    }
+
     /// Install an unlocked session and remember its path for next time.
-    pub fn set_session(&self, session: UnlockedVault, method: UnlockMethod) -> ApiResult<()> {
+    /// Fails, dropping the session, if the vault was locked since `ticket`.
+    pub fn set_session(
+        &self,
+        session: UnlockedVault,
+        method: UnlockMethod,
+        ticket: UnlockTicket,
+    ) -> ApiResult<()> {
         self.touch();
         let path = session.path().to_path_buf();
         {
             let mut inner = self.lock_inner();
+            if inner.locks != ticket.0 {
+                drop(inner);
+                // Still remembered: it may be a vault that was just created.
+                self.update_config(|c| c.last_vault_path = Some(path))?;
+                return Err(ApiError::LockedMeanwhile);
+            }
             if method == UnlockMethod::Password {
                 let id = quick_unlock::vault_id(session.header());
                 // Restarts the expiry clock. Failing to save that only
@@ -191,6 +231,9 @@ impl AppState {
                 inner.password_unlocked = Some(id);
             }
             inner.must_change_password = method == UnlockMethod::RecoveryKey;
+            // Failing to record the version only means a later warning may
+            // be missed, so don't fail the unlock.
+            inner.older_version = inner.history.opened(&session).unwrap_or(false);
             inner.session = Some(session);
         }
         self.update_config(|c| c.last_vault_path = Some(path))
@@ -200,13 +243,25 @@ impl AppState {
     /// Drop the decrypted vault and clear our clipboard contents. Returns
     /// whether a vault was unlocked.
     pub fn lock(&self) -> bool {
-        let was_unlocked = {
-            let mut inner = self.lock_inner();
-            inner.pending_import = None;
-            inner.session.take().is_some()
-        };
-        self.clipboard.clear_if_ours(None);
+        let was_unlocked = self.drop_session();
+        self.clipboard.clear(None);
         was_unlocked
+    }
+
+    /// Lock because the process is about to end. Waits for a save in
+    /// progress, and may pause briefly to let the clipboard clear.
+    pub fn lock_before_exit(&self) {
+        self.drop_session();
+        self.clipboard.clear_before_exit();
+    }
+
+    fn drop_session(&self) -> bool {
+        let mut inner = self.lock_inner();
+        inner.locks += 1;
+        inner.pending_import = None;
+        inner.must_change_password = false;
+        inner.older_version = false;
+        inner.session.take().is_some()
     }
 
     /// Record user activity, postponing auto-lock.
@@ -228,19 +283,76 @@ impl AppState {
         minutes > 0 && activity.idle_at_least(Duration::from_secs(minutes * 60)) && self.lock()
     }
 
-    /// Run `f` against the unlocked session. Counts as activity.
+    /// Run `f` against the unlocked session. Counts as activity. Fails if
+    /// a new master password must be set first.
     pub fn with_session<T>(
         &self,
         f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
     ) -> ApiResult<T> {
+        self.run(false, f)
+    }
+
+    /// Like [`Self::with_session`], but only right after a recovery-key
+    /// unlock. For setting the new master password without the old one.
+    pub fn with_recovered_session<T>(
+        &self,
+        f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
+    ) -> ApiResult<T> {
+        self.run(true, f)
+    }
+
+    fn run<T>(
+        &self,
+        recovered: bool,
+        f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
+    ) -> ApiResult<T> {
         self.touch();
         let mut inner = self.lock_inner();
-        let has_vault = inner.config.last_vault_path.is_some();
-        match inner.session.as_mut() {
-            Some(session) => f(session),
-            None if has_vault => Err(ApiError::Locked),
-            None => Err(ApiError::NoVault),
+        let Inner {
+            session,
+            history,
+            config,
+            must_change_password,
+            ..
+        } = &mut *inner;
+        let session = match session {
+            Some(session) => session,
+            None if config.last_vault_path.is_some() => return Err(ApiError::Locked),
+            None => return Err(ApiError::NoVault),
+        };
+        match (*must_change_password, recovered) {
+            (true, false) => return Err(ApiError::MustChangePassword),
+            // It was locked and unlocked again in the meantime.
+            (false, true) => return Err(ApiError::Locked),
+            _ => {}
         }
+        let before = session.fingerprint();
+        let result = f(session);
+        if session.fingerprint() != before {
+            let _ = history.saved(session); // best effort, as on unlock
+        }
+        result
+    }
+
+    pub fn older_version(&self) -> bool {
+        let inner = self.lock_inner();
+        inner.session.is_some() && inner.older_version
+    }
+
+    /// The user wants to go on with the older version that is open.
+    pub fn accept_older_version(&self) -> ApiResult<()> {
+        self.with_session(|_| Ok(()))?;
+        let mut inner = self.lock_inner();
+        let Inner {
+            session, history, ..
+        } = &mut *inner;
+        if let Some(session) = session {
+            history
+                .accept(session)
+                .map_err(|e| ApiError::Internal(format!("Couldn't save that: {e}")))?;
+        }
+        inner.older_version = false;
+        Ok(())
     }
 
     /// Run `f` against the vault, then save. If saving fails the change
@@ -273,6 +385,9 @@ impl AppState {
     pub fn stage_import(&self, plan: ImportPlan) -> ApiResult<ImportSummary> {
         self.touch();
         let mut inner = self.lock_inner();
+        if inner.must_change_password {
+            return Err(ApiError::MustChangePassword);
+        }
         let summary = match &inner.session {
             Some(session) => plan.summary(session.vault()),
             None => return Err(ApiError::Locked),
@@ -402,6 +517,48 @@ mod tests {
         assert!(after_suspend.idle_at_least(limit));
     }
 
+    #[test]
+    fn exiting_drops_the_session() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
+        let state = AppState::load(None, None, None);
+        unlocked(&state, session, UnlockMethod::Password);
+        state.lock_before_exit();
+        assert!(!state.is_unlocked());
+    }
+
+    #[test]
+    fn locking_during_an_unlock_wins() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let state = AppState::load(None, None, None);
+        let ticket = state.unlock_ticket();
+        let session = UnlockedVault::create(&path, "pw", kdf, 0).unwrap();
+        assert!(!state.lock(), "nothing to drop yet");
+        assert!(matches!(
+            state.set_session(session, UnlockMethod::Password, ticket),
+            Err(ApiError::LockedMeanwhile)
+        ));
+        assert!(!state.is_unlocked());
+        assert_eq!(state.config().last_vault_path.as_ref(), Some(&path));
+
+        let session = UnlockedVault::open(&path, "pw", 0).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
+        assert!(state.is_unlocked());
+    }
+
+    /// Install a session with a fresh ticket.
+    fn unlocked(state: &AppState, session: UnlockedVault, method: UnlockMethod) {
+        let ticket = state.unlock_ticket();
+        state.set_session(session, method, ticket).unwrap();
+    }
+
     fn make_idle(state: &AppState) {
         *state.activity.lock().unwrap() = Activity {
             monotonic: Instant::now() - Duration::from_secs(3600),
@@ -413,14 +570,14 @@ mod tests {
     fn auto_lock_respects_setting_and_session() {
         use vault_core::crypto::KdfParams;
 
-        let state = AppState::load(None, None);
+        let state = AppState::load(None, None, None);
         make_idle(&state);
         assert!(!state.lock_if_idle(), "nothing to lock without a session");
 
         let dir = tempfile::tempdir().unwrap();
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
         let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert!(!state.lock_if_idle(), "just unlocked counts as activity");
 
         state.update_config(|c| c.auto_lock_minutes = 0).unwrap();
@@ -452,11 +609,11 @@ mod tests {
         };
 
         // Run 1: unlock with the password, enrol, lock: quick unlock is ready.
-        let state = AppState::load(None, Some(records.clone()));
+        let state = AppState::load(None, Some(records.clone()), None);
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         let id = quick_unlock::vault_id(session.header());
         let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state
             .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
             .unwrap();
@@ -470,14 +627,14 @@ mod tests {
 
         // Run 2 (app restarted): the record is still there, but the master
         // password is needed first.
-        let state = AppState::load(None, Some(records.clone()));
+        let state = AppState::load(None, Some(records.clone()), None);
         state
             .update_config(|c| c.last_vault_path = Some(vault.clone()))
             .unwrap();
         assert!(state.quick_unlock_enabled(&id));
         assert!(not_ready(&state));
         let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state.lock();
         assert!(state.quick_unlock_plan().is_ok());
 
@@ -504,13 +661,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, Some(dir.path().join("qu.json")));
+        let state = AppState::load(None, Some(dir.path().join("qu.json")), None);
 
         let mut session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         let key = session.create_recovery_key().unwrap();
         let id = quick_unlock::vault_id(session.header());
         let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         state
             .add_quick_unlock(id.clone(), quick_unlock::Record::new(&wrap, unix_now()))
             .unwrap();
@@ -518,14 +675,12 @@ mod tests {
         state.lock();
 
         // App restarted, password forgotten: recover.
-        let state = AppState::load(None, Some(dir.path().join("qu.json")));
+        let state = AppState::load(None, Some(dir.path().join("qu.json")), None);
         state
             .update_config(|c| c.last_vault_path = Some(vault.clone()))
             .unwrap();
         let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
-        state
-            .set_session(session, UnlockMethod::RecoveryKey)
-            .unwrap();
+        unlocked(&state, session, UnlockMethod::RecoveryKey);
         assert!(state.must_change_password());
         state.lock();
         assert!(
@@ -538,11 +693,23 @@ mod tests {
         );
 
         let session = UnlockedVault::open_with_recovery_key(&vault, &key, 0).unwrap();
+        unlocked(&state, session, UnlockMethod::RecoveryKey);
+        // Until then, only setting the password works.
+        let blocked = |r: ApiResult<()>| matches!(r, Err(ApiError::MustChangePassword));
+        assert!(blocked(state.with_session(|_| Ok(()))));
+        assert!(blocked(state.mutate(|_| Ok(()))));
+        let plan = vault_core::import::parse_bitwarden(br#"{"encrypted": false, "items": []}"#);
+        assert!(blocked(state.stage_import(plan.unwrap()).map(|_| ())));
         state
-            .set_session(session, UnlockMethod::RecoveryKey)
+            .with_recovered_session(|s| Ok(s.change_password("new", kdf)?))
             .unwrap();
         state.password_changed(&id);
         assert!(!state.must_change_password());
+        state.with_session(|_| Ok(())).unwrap();
+        assert!(
+            state.with_recovered_session(|_| Ok(())).is_err(),
+            "not a way around the current password"
+        );
         assert!(!state.quick_unlock_enabled(&id), "quick unlock dropped");
     }
 
@@ -558,18 +725,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, None);
+        let state = AppState::load(None, None, None);
         assert!(matches!(
             state.stage_import(plan()),
             Err(ApiError::NoVault | ApiError::Locked)
         ));
 
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert_eq!(state.stage_import(plan()).unwrap().logins, 1);
         state.lock();
         let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
-        state.set_session(session, UnlockMethod::Password).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
         assert!(
             state.commit_import().is_err(),
             "locking dropped the staged import"
@@ -580,5 +747,40 @@ mod tests {
         assert!(state.commit_import().is_err(), "only once");
         let saved = UnlockedVault::open(&vault, "pw", 0).unwrap();
         assert_eq!(saved.vault().summaries()[0].title, "Imported");
+    }
+
+    #[test]
+    fn an_older_vault_file_is_reported_until_accepted() {
+        use vault_core::crypto::KdfParams;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("v.vault");
+        let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
+        let state = AppState::load(None, None, Some(dir.path().join("history.json")));
+        let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
+        unlocked(&state, session, UnlockMethod::Password);
+        let old = fs::read(&vault).unwrap();
+        // Every save is recorded, without the command having to ask for it.
+        state.mutate(|_| Ok(())).unwrap();
+        state.lock();
+        let reopen = || {
+            let session = UnlockedVault::open(&vault, "pw", 0).unwrap();
+            unlocked(&state, session, UnlockMethod::Password);
+        };
+        reopen();
+        assert!(!state.older_version());
+
+        state.lock();
+        fs::write(&vault, &old).unwrap();
+        reopen();
+        assert!(state.older_version());
+        state.lock();
+        assert!(!state.older_version(), "only while unlocked");
+        reopen();
+        state.accept_older_version().unwrap();
+        assert!(!state.older_version());
+        state.lock();
+        reopen();
+        assert!(!state.older_version());
     }
 }

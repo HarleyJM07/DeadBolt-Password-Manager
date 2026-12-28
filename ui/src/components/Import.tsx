@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "../api";
 import { focusOnMount, useReturnFocus } from "./a11y";
 import type { ImportSummary, SkipReason } from "../types";
@@ -29,15 +28,11 @@ export default function ImportFromBitwarden({ onImported }: { onImported: () => 
   const choose = async () => {
     setError(null);
     setDone(null);
-    const picked = await open({
-      multiple: false,
-      directory: false,
-      filters: [{ name: "Bitwarden export", extensions: ["json", "csv"] }],
-    });
-    if (typeof picked !== "string") return;
     setBusy(true);
     try {
-      setPreview(await api.importPreview(picked));
+      const picked = await api.chooseFile("importBitwarden");
+      if (picked === null) return;
+      setPreview(await api.importPreview());
       setPath(picked);
     } catch (e) {
       setError(errorMessage(e));

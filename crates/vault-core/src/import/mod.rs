@@ -12,7 +12,7 @@ mod bitwarden_csv;
 mod bitwarden_json;
 mod csv;
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -21,6 +21,13 @@ use crate::model::{EntryContent, EntryKind, FolderId, ModelError, Vault};
 
 /// Larger files are refused: a real export is far smaller.
 pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Limits on folders, far above any real export. Without them a small file
+/// could describe nesting so deep that it takes minutes to process.
+pub const MAX_FOLDER_DEPTH: usize = 32;
+pub const MAX_FOLDERS: usize = 2_000;
+/// Longest folder name, with its parents ("Work/Servers"), in bytes.
+pub const MAX_FOLDER_NAME_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportError {
@@ -32,6 +39,12 @@ pub enum ImportError {
         "This Bitwarden export is encrypted. Export again and choose the unencrypted .json or .csv format."
     )]
     Encrypted,
+    #[error("The export nests folders more than {MAX_FOLDER_DEPTH} levels deep.")]
+    FoldersTooDeep,
+    #[error("The export has more than {MAX_FOLDERS} folders.")]
+    TooManyFolders,
+    #[error("The export has a folder name that is too long.")]
+    FolderNameTooLong,
     #[error("The file isn't valid UTF-8 text.")]
     NotUtf8,
     /// Position only: parser messages can quote the input.
@@ -89,15 +102,54 @@ pub struct ImportSummary {
 
 #[derive(Debug)]
 struct PlannedEntry {
-    /// Folder path segments, outermost first; empty = no folder.
-    folder: Vec<String>,
+    /// Index into [`FolderTree::nodes`].
+    folder: Option<usize>,
     content: EntryContent,
+}
+
+/// The folders an import needs, each once, parents before children.
+#[derive(Debug, Default)]
+struct FolderTree {
+    /// (index of the parent, name)
+    nodes: Vec<(Option<usize>, String)>,
+    index: HashMap<(Option<usize>, String), usize>,
+}
+
+impl FolderTree {
+    /// The node for a Bitwarden folder name ("Work/Servers" is nested),
+    /// adding what is missing. `None` for an empty name.
+    fn add(&mut self, name: &str) -> Result<Option<usize>, ImportError> {
+        if name.len() > MAX_FOLDER_NAME_BYTES {
+            return Err(ImportError::FolderNameTooLong);
+        }
+        let mut parent = None;
+        let segments = name.split('/').map(str::trim).filter(|s| !s.is_empty());
+        for (depth, segment) in segments.enumerate() {
+            if depth == MAX_FOLDER_DEPTH {
+                return Err(ImportError::FoldersTooDeep);
+            }
+            let key = (parent, segment.to_owned());
+            parent = Some(match self.index.get(&key) {
+                Some(&node) => node,
+                None if self.nodes.len() == MAX_FOLDERS => {
+                    return Err(ImportError::TooManyFolders);
+                }
+                None => {
+                    self.nodes.push(key.clone());
+                    self.index.insert(key, self.nodes.len() - 1);
+                    self.nodes.len() - 1
+                }
+            });
+        }
+        Ok(parent)
+    }
 }
 
 /// Parsed, not yet applied. Holds secrets: drop it when the vault locks.
 #[derive(Debug)]
 pub struct ImportPlan {
     source: &'static str,
+    folders: FolderTree,
     entries: Vec<PlannedEntry>,
     skipped: Vec<SkippedItem>,
     notes: ImportNotes,
@@ -125,22 +177,21 @@ impl ImportPlan {
                 .filter(|e| want(&e.content.kind))
                 .count()
         };
-        // Every folder-path prefix that doesn't resolve yet will be created.
-        let mut new_folders = BTreeSet::new();
-        for entry in &self.entries {
-            for depth in 1..=entry.folder.len() {
-                let prefix = &entry.folder[..depth];
-                if resolve_folder(vault, prefix).is_none() {
-                    new_folders.insert(prefix);
-                }
-            }
+        // A folder exists already if its parent does and has a child by its
+        // name. Parents come first, so theirs is known by then.
+        let mut existing: Vec<Option<FolderId>> = Vec::with_capacity(self.folders.nodes.len());
+        for (parent, name) in &self.folders.nodes {
+            existing.push(match parent {
+                None => find_folder(vault, None, name),
+                Some(p) => existing[*p].and_then(|id| find_folder(vault, Some(id), name)),
+            });
         }
         ImportSummary {
             source: self.source,
             logins: count(|k| matches!(k, EntryKind::Login(_))),
             cards: count(|k| matches!(k, EntryKind::Card(_))),
             identities: count(|k| matches!(k, EntryKind::Identity(_))),
-            new_folders: new_folders.len(),
+            new_folders: existing.iter().filter(|id| id.is_none()).count(),
             skipped: self.skipped.clone(),
             notes: self.notes.clone(),
         }
@@ -152,14 +203,16 @@ impl ImportPlan {
     pub fn apply(self, vault: &mut Vault, now: u64) -> Result<usize, ModelError> {
         let mut next = vault.clone();
         let added = self.entries.len();
+        let mut ids: Vec<FolderId> = Vec::with_capacity(self.folders.nodes.len());
+        for (parent, name) in &self.folders.nodes {
+            let parent = parent.map(|p| ids[p]);
+            ids.push(match find_folder(&next, parent, name) {
+                Some(id) => id,
+                None => next.create_folder(name, parent)?,
+            });
+        }
         for entry in self.entries {
-            let mut folder = None;
-            for name in &entry.folder {
-                folder = Some(match find_folder(&next, folder, name) {
-                    Some(id) => id,
-                    None => next.create_folder(name, folder)?,
-                });
-            }
+            let folder = entry.folder.map(|f| ids[f]);
             next.add_entry(entry.content, folder, Vec::new(), now)?;
         }
         *vault = next;
@@ -167,29 +220,12 @@ impl ImportPlan {
     }
 }
 
-fn resolve_folder(vault: &Vault, path: &[String]) -> Option<FolderId> {
-    let mut parent = None;
-    for name in path {
-        parent = Some(find_folder(vault, parent, name)?);
-    }
-    parent
-}
-
 fn find_folder(vault: &Vault, parent: Option<FolderId>, name: &str) -> Option<FolderId> {
     vault
         .folders()
         .iter()
-        .find(|f| f.parent_id() == parent && f.name() == name.trim())
+        .find(|f| f.parent_id() == parent && f.name() == name)
         .map(|f| f.id())
-}
-
-/// Split a Bitwarden folder name ("Work/Servers") into nested folders.
-fn folder_path(name: &str) -> Vec<String> {
-    name.split('/')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 /// "2030" or "30" -> 2030.

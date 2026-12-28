@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { save } from "@tauri-apps/plugin-dialog";
-import { api, errorMessage } from "../api";
-import { invalid, useReturnFocus } from "./a11y";
-
-const MIN_PASSWORD_LENGTH = 8;
+import { api } from "../api";
+import { ConfirmButton, invalid, useReturnFocus } from "./a11y";
+import { wrongMasterPassword } from "./ConfirmPassword";
+import { PasswordStrength, useNewPassword } from "./strength";
 
 /**
  * Encrypted backup export (SPEC.md §8): a separate .vault file protected by
@@ -11,6 +10,7 @@ const MIN_PASSWORD_LENGTH = 8;
  */
 export default function ExportBackup() {
   const [open, setOpen] = useState(false);
+  const [master, setMaster] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,30 +18,31 @@ export default function ExportBackup() {
   const [done, setDone] = useState<string | null>(null);
   const button = useReturnFocus(open);
 
-  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
+  const fresh = useNewPassword(password);
   const mismatch = confirm.length > 0 && password !== confirm;
-  const canSubmit = password.length >= MIN_PASSWORD_LENGTH && password === confirm && !busy;
+  const canSubmit = master !== "" && fresh.ok && password === confirm && !busy;
+
+  const close = () => {
+    setOpen(false);
+    setMaster("");
+    setPassword("");
+    setConfirm("");
+    setError(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
     setError(null);
-    const today = new Date().toISOString().slice(0, 10);
-    const picked = await save({
-      defaultPath: `passwords-backup-${today}.vault`,
-      filters: [{ name: "Vault", extensions: ["vault"] }],
-    });
-    if (typeof picked !== "string") return;
-    const path = picked.endsWith(".vault") ? picked : `${picked}.vault`;
     setBusy(true);
     try {
-      await api.exportBackup(path, password);
-      setPassword("");
-      setConfirm("");
-      setOpen(false);
+      const path = await api.chooseFile("exportBackup");
+      if (path === null) return;
+      await api.exportBackup(master, password, fresh.accepted);
+      close();
       setDone(path);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(wrongMasterPassword(err));
     } finally {
       setBusy(false);
     }
@@ -69,17 +70,25 @@ export default function ExportBackup() {
 
   return (
     <form className="change-password" onSubmit={submit}>
+      <label htmlFor="backup-master">Your master password</label>
+      <input
+        id="backup-master"
+        type="password"
+        autoComplete="current-password"
+        autoFocus
+        value={master}
+        onChange={(e) => setMaster(e.target.value)}
+      />
       <label htmlFor="backup-pw">Backup password</label>
       <input
         id="backup-pw"
         type="password"
         autoComplete="new-password"
-        autoFocus
-        {...invalid(tooShort, "backup-pw-error")}
+        {...invalid(fresh.tooShort, "backup-pw-error")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      {tooShort && <p className="hint error" id="backup-pw-error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
+      <PasswordStrength value={fresh} errorId="backup-pw-error" />
       <label htmlFor="backup-confirm">Confirm backup password</label>
       <input
         id="backup-confirm"
@@ -95,7 +104,7 @@ export default function ExportBackup() {
       </p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row end">
-        <button type="button" className="link" onClick={() => (setOpen(false), setPassword(""), setConfirm(""))}>
+        <button type="button" className="link" onClick={close}>
           Cancel
         </button>
         <button type="submit" className="primary" disabled={!canSubmit}>
@@ -103,5 +112,28 @@ export default function ExportBackup() {
         </button>
       </div>
     </form>
+  );
+}
+
+/** The rolling backups DeadBolt keeps by itself (SPEC.md §8). */
+export function EarlierVersions({ onError }: { onError: (e: unknown) => void }) {
+  const [deleted, setDeleted] = useState<number | null>(null);
+  const remove = () => api.deleteBackups().then(setDeleted).catch(onError);
+  return (
+    <div>
+      <ConfirmButton
+        label="Delete earlier versions…"
+        question="Delete all automatic copies of earlier versions?"
+        confirmLabel="Delete copies"
+        onConfirm={remove}
+      />
+      <p className="hint muted">
+        DeadBolt keeps the last versions of your vault in the “backups” folder next to it. They still open with
+        the password and recovery key they were saved with, so delete them if someone else may know those.
+      </p>
+      <span className="muted small" role="status">
+        {deleted !== null && `Deleted ${deleted} earlier version${deleted === 1 ? "" : "s"}`}
+      </span>
+    </div>
   );
 }

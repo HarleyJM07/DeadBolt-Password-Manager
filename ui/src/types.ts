@@ -8,6 +8,8 @@ export interface Status {
   vaultPath: string | null;
   /** Unlocked with the recovery key: a new master password must be set. */
   mustChangePassword: boolean;
+  /** The unlocked file is an older version than one seen on this computer before. */
+  olderVersion: boolean;
 }
 
 export interface EntrySummary {
@@ -221,16 +223,21 @@ export interface UpdateStatus {
   available: UpdateInfo | null;
 }
 
+/** What a file is chosen for. Rust shows the dialog and remembers the file. */
+export type FilePurpose = "createVault" | "openVault" | "exportBackup" | "importBitwarden";
+
 export interface ApiError {
   kind:
     | "noVault"
     | "locked"
+    | "mustChangePassword"
     | "notFound"
     | "wrongPassword"
     | "wrongRecoveryKey"
     | "changedOnDisk"
     | "alreadyExists"
     | "invalid"
+    | "weakPassword"
     | "quickUnlockInvalid"
     | "quickUnlockNotReady"
     | "cancelled"

@@ -48,6 +48,7 @@ export const status = (patch: Partial<Status> = {}): Status => ({
   state: "unlocked",
   vaultPath: "/home/me/my.vault",
   mustChangePassword: false,
+  olderVersion: false,
   ...patch,
 });
 

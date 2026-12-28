@@ -29,6 +29,8 @@ pub enum Error {
     WrongRecoveryKey,
     #[error("this vault has no recovery key")]
     NoRecoveryKey,
+    #[error("this vault already has a recovery key")]
+    RecoveryKeyExists,
     #[error(transparent)]
     Format(#[from] format::FormatError),
     #[error(transparent)]

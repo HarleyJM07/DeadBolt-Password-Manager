@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage, isApiError } from "../api";
 import { focusOnMount, invalid } from "./a11y";
-
-const MIN_PASSWORD_LENGTH = 8;
+import ConfirmPassword from "./ConfirmPassword";
+import { PasswordStrength, useNewPassword } from "./strength";
 
 /**
  * Shows a freshly created recovery key once. It can't be shown again, so
@@ -45,15 +45,6 @@ export function RecoveryKeyView({ recoveryKey, onDone }: { recoveryKey: string; 
 /** Right after creating a vault (SPEC.md §9): offer a recovery key. */
 export function RecoveryOffer({ onDone }: { onDone: () => void }) {
   const [key, setKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const create = async () => {
-    try {
-      setKey(await api.createRecoveryKey());
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
 
   return (
     <main className="center-screen">
@@ -69,15 +60,12 @@ export function RecoveryOffer({ onDone }: { onDone: () => void }) {
               If you forget your master password, a recovery key is the only way back into your vault.
               Without one, a forgotten password means the vault is lost for good.
             </p>
-            {error && <p className="error" role="alert">{error}</p>}
-            <div className="row end">
-              <button type="button" className="link" onClick={onDone}>
-                Skip for now
-              </button>
-              <button type="button" className="primary" onClick={create}>
-                Create recovery key
-              </button>
-            </div>
+            <ConfirmPassword
+              submitLabel="Create recovery key"
+              cancelLabel="Skip for now"
+              onSubmit={async (password) => setKey(await api.createRecoveryKey(password))}
+              onCancel={onDone}
+            />
             <p className="hint muted">You can also create one later in Settings.</p>
           </>
         )}
@@ -101,12 +89,13 @@ export function ChangePassword({
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [newKey, setNewKey] = useState<string | null>(null);
 
-  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
+  const fresh = useNewPassword(password);
   const mismatch = confirm.length > 0 && password !== confirm;
   const canSubmit =
     (!requireCurrent || current.length > 0) &&
-    password.length >= MIN_PASSWORD_LENGTH &&
+    fresh.ok &&
     password === confirm &&
     !busy;
 
@@ -116,11 +105,12 @@ export function ChangePassword({
     setBusy(true);
     setError(null);
     try {
-      await api.changeMasterPassword(requireCurrent ? current : null, password);
+      const key = await api.changeMasterPassword(requireCurrent ? current : null, password, fresh.accepted);
       setCurrent("");
       setPassword("");
       setConfirm("");
-      onDone();
+      if (key) setNewKey(key);
+      else onDone();
     } catch (err) {
       setError(
         isApiError(err) && err.kind === "wrongPassword"
@@ -132,6 +122,14 @@ export function ChangePassword({
     }
   };
 
+  if (newKey) {
+    return (
+      <>
+        <p>Your master password is changed. Your old recovery key no longer works: save this new one.</p>
+        <RecoveryKeyView recoveryKey={newKey} onDone={onDone} />
+      </>
+    );
+  }
   return (
     <form className="change-password" onSubmit={submit}>
       {requireCurrent && (
@@ -153,11 +151,11 @@ export function ChangePassword({
         type="password"
         autoComplete="new-password"
         autoFocus={!requireCurrent}
-        {...invalid(tooShort, "new-pw-error")}
+        {...invalid(fresh.tooShort, "new-pw-error")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      {tooShort && <p className="hint error" id="new-pw-error">At least {MIN_PASSWORD_LENGTH} characters.</p>}
+      <PasswordStrength value={fresh} errorId="new-pw-error" />
       <label htmlFor="confirm-pw">Confirm new password</label>
       <input
         id="confirm-pw"
@@ -169,7 +167,10 @@ export function ChangePassword({
       />
       {mismatch && <p className="hint error" id="confirm-pw-error">The passwords don't match.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="hint muted">Changing the password turns off quick unlock; turn it on again afterwards.</p>
+      <p className="hint muted">
+        Changing the password turns off quick unlock; turn it on again afterwards. If you have a recovery
+        key, you get a new one and the old one stops working.
+      </p>
       <div className="row end">
         {onCancel && (
           <button type="button" className="link" onClick={onCancel}>
@@ -190,7 +191,7 @@ export function ForcedNewPassword({ onDone }: { onDone: () => void }) {
     <main className="center-screen">
       <div className="card">
         <h1>Set a new master password</h1>
-        <p>You unlocked with your recovery key. Choose a new master password to continue.</p>
+        <p>You unlocked with your recovery key. A new master password is needed to continue.</p>
         <ChangePassword requireCurrent={false} onDone={onDone} />
       </div>
     </main>

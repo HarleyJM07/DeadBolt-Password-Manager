@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag like v0.2.0 (annotated: its message becomes the release notes):
 #   git tag -a v0.2.0 -m "What changed" && git push origin v0.2.0
-# The build jobs wait for approval in the `release` environment, which holds
+# The sign job waits for approval in the `release` environment, which holds
 # the update-signing key. The result is a DRAFT release: users only get the
 # update once you publish it, because the app reads
 # releases/latest/download/latest.json and drafts don't count as latest.
@@ -38,8 +38,6 @@ jobs:
     # Without a name, the job is named after every matrix value, file lists included.
     name: build (${{ matrix.os }})
     needs: check
-    # Required reviewers and a v* tag rule on this environment gate the key.
-    environment: release
     strategy:
       fail-fast: true
       matrix:
@@ -52,16 +50,15 @@ jobs:
             packages: >-
               target/release/bundle/deb/*.deb
               target/release/bundle/appimage/*.AppImage
-              target/release/bundle/appimage/*.AppImage.sig
           - os: windows-latest
             bundles: msi
             python: python
             packages: >-
               target/release/bundle/msi/*.msi
-              target/release/bundle/msi/*.msi.sig
     runs-on: ${{ matrix.os }}
-    # No caches here: this job holds the signing key, so it builds from a
-    # clean slate rather than restoring anything another run saved.
+    # No caches here: what this job builds gets signed, so it starts from a
+    # clean slate rather than restoring anything another run saved. It must
+    # never see the signing key: it runs code from every dependency.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,10 +79,7 @@ jobs:
           # Windows code signing. Unset = unsigned MSI.
           WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
         run: ${{ matrix.python }} .github/scripts/release.py build-config "$RUNNER_TEMP/release.conf.json"
-      - name: Build and sign update packages
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Build packages
         run: npx tauri build --ci --bundles ${{ matrix.bundles }} --config "$RUNNER_TEMP/release.conf.json"
       # One flat folder: with several paths, upload-artifact keeps their
       # subfolders, and the publish job expects every file at the top.
@@ -102,8 +96,45 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # The only job that sees the update-signing key. The one program from
+  # outside this repository it runs is the Tauri CLI, at the version and hash
+  # in package-lock.json, and no install scripts.
+  sign:
     needs: build
+    # Required reviewers and a v* tag rule on this environment gate the key.
+    environment: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Sign update packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          shopt -s failglob
+          for package in dist/*.AppImage dist/*.msi; do
+            node_modules/.bin/tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$package"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-signatures
+          path: dist/*.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
     runs-on: ubuntu-24.04
     permissions:
       contents: write

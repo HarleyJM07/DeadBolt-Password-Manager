@@ -33,7 +33,16 @@ const ACTIVITY_EVENTS = ["keydown", "mousedown", "mousemove", "wheel", "touchsta
 
 const TYPE_LABELS: Record<EntryType, string> = { login: "Logins", card: "Cards", identity: "Identities" };
 
-export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void; onLockedElsewhere: () => void }) {
+export default function Main({
+  olderVersion,
+  onLock,
+  onStatusChanged,
+}: {
+  olderVersion: boolean;
+  onLock: () => void;
+  /** Rust says that the app isn't in the state this screen is for, or the warning was answered. */
+  onStatusChanged: () => void;
+}) {
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<EntrySummary[]>([]);
@@ -54,13 +63,13 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
 
   const report = useCallback(
     (e: unknown) => {
-      if (isApiError(e) && (e.kind === "locked" || e.kind === "noVault")) {
-        onLockedElsewhere();
+      if (isApiError(e) && (e.kind === "locked" || e.kind === "noVault" || e.kind === "mustChangePassword")) {
+        onStatusChanged();
         return;
       }
       setError({ message: errorMessage(e), changedOnDisk: isApiError(e) && e.kind === "changedOnDisk" });
     },
-    [onLockedElsewhere],
+    [onStatusChanged],
   );
 
   // Tell Rust the user is active, so auto-lock waits.
@@ -151,6 +160,13 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
     run(async () => {
       await api.overwriteVaultFile();
       setError(null);
+    });
+
+  const acceptOlder = () =>
+    run(async () => {
+      await api.acceptOlderVersion();
+      onStatusChanged();
+      content.current?.focus();
     });
 
   const listName =
@@ -260,6 +276,7 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
               <input
                 ref={search}
                 type="search"
+                autoComplete="off"
                 aria-label="Search"
                 placeholder="Search"
                 value={query}
@@ -282,6 +299,16 @@ export default function Main({ onLock, onLockedElsewhere }: { onLock: () => void
       </section>
 
       <main className="pane" ref={content} tabIndex={-1}>
+        {olderVersion && (
+          <div className="banner error" role="alert">
+            <span>
+              This vault file is an older version than the one last used on this computer. If you didn't put it
+              back yourself, a sync program or someone with access to the file did. Later changes are missing,
+              and an earlier master password may be in effect again.
+            </span>
+            <button onClick={acceptOlder}>Use this version</button>
+          </div>
+        )}
         {error && (
           <div className="banner error" role="alert">
             <span>{error.message}</span>

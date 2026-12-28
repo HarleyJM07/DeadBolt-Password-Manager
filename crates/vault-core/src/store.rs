@@ -9,8 +9,9 @@
 //!   overwritten.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -18,6 +19,9 @@ use sha2::{Digest, Sha256};
 /// Default number of rolling backups kept next to the vault.
 pub const DEFAULT_BACKUP_COUNT: usize = 10;
 const BACKUP_DIR: &str = "backups";
+/// Largest vault file read or written. Far above any real vault, so that a
+/// planted file can't fill the memory.
+pub const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 /// Length of a `utc_timestamp`: `YYYYMMDDTHHMMSSmmmZ`.
 const STAMP_LEN: usize = 19;
 
@@ -27,6 +31,8 @@ pub enum StoreError {
     Io(#[from] io::Error),
     #[error("the vault file was changed by another program since it was opened")]
     ChangedOnDisk,
+    #[error("the vault file is too large (over 256 MiB)")]
+    TooLarge,
     #[error("a file already exists at that path")]
     AlreadyExists,
     #[error("the vault path must name a file")]
@@ -41,13 +47,33 @@ impl Fingerprint {
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
     }
+
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 /// Read a vault file and fingerprint it.
 pub fn read(path: &Path) -> Result<(Vec<u8>, Fingerprint), StoreError> {
-    let bytes = fs::read(path)?;
+    let bytes = read_limited(path, MAX_FILE_BYTES)?;
     let fingerprint = Fingerprint::of(&bytes);
     Ok((bytes, fingerprint))
+}
+
+/// Read at most `limit` bytes. Counts what is read rather than trusting the
+/// file's stated size, which is 0 for devices and pipes.
+fn read_limited(path: &Path, limit: usize) -> Result<Vec<u8>, StoreError> {
+    let file = File::open(path)?;
+    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    if size > limit {
+        return Err(StoreError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(size + 1);
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(StoreError::TooLarge);
+    }
+    Ok(bytes)
 }
 
 /// Write a brand-new vault file. Fails if something already exists there.
@@ -71,10 +97,12 @@ pub fn write(
     expected: Option<&Fingerprint>,
     backups: usize,
 ) -> Result<Fingerprint, StoreError> {
-    let current = match fs::read(path) {
+    let current = match read_limited(path, MAX_FILE_BYTES) {
         Ok(current) => Some(current),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
+        Err(StoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => None,
+        // We never write one this large.
+        Err(StoreError::TooLarge) if expected.is_some() => return Err(StoreError::ChangedOnDisk),
+        Err(e) => return Err(e),
     };
     if let Some(expected) = expected
         && current.as_deref().map(Fingerprint::of).as_ref() != Some(expected)
@@ -94,6 +122,15 @@ pub fn list_backups(path: &Path) -> Result<Vec<PathBuf>, StoreError> {
         .into_iter()
         .map(|(_, p)| p)
         .collect())
+}
+
+/// Delete every backup of `path`. Returns how many there were.
+pub fn delete_backups(path: &Path) -> Result<usize, StoreError> {
+    let backups = list_backups(path)?;
+    for backup in &backups {
+        fs::remove_file(backup)?;
+    }
+    Ok(backups.len())
 }
 
 /// A backup's position in time: its timestamp, then a counter that orders
@@ -166,6 +203,9 @@ fn write_backup(path: &Path, current: &[u8], keep: usize) -> Result<(), StoreErr
 
 /// Write to a temp file beside `path`, fsync, then rename over `path`.
 fn replace_atomically(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(StoreError::TooLarge); // it couldn't be opened again
+    }
     let (dir, name) = split(path)?;
     let tmp = dir.join(format!("{name}.tmp"));
     let result = (|| {
@@ -194,10 +234,31 @@ fn split(path: &Path) -> Result<(&Path, &str), StoreError> {
     Ok((dir, name))
 }
 
-/// Create (or truncate) a file readable only by the current user on Unix.
+/// Creates a file that must not exist yet, for writing by this user only.
+pub type FileCreator = fn(&Path) -> io::Result<File>;
+
+static FILE_CREATOR: OnceLock<FileCreator> = OnceLock::new();
+
+/// Choose how vault files and backups are created, for access rules that
+/// need OS calls (Windows). Without one, they are private only on Unix.
+/// Only the first call counts; make it at startup.
+pub fn set_file_creator(creator: FileCreator) {
+    let _ = FILE_CREATOR.set(creator);
+}
+
+/// Create a file readable only by the current user. Anything already
+/// there is removed rather than reused: a leftover would keep its looser
+/// permissions, and a planted symlink would redirect the write.
 fn open_private(path: &Path) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    if let Some(create) = FILE_CREATOR.get() {
+        return create(path);
+    }
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)
@@ -236,6 +297,12 @@ fn utc_timestamp(time: SystemTime) -> String {
     )
 }
 
+/// `YYYY-MM-DD` for a time in Unix seconds, for file names.
+pub fn utc_date(unix_secs: u64) -> String {
+    let (year, month, day) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 /// Days since 1970-01-01 to a proleptic Gregorian (year, month, day).
 /// Howard Hinnant's `civil_from_days`.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -259,12 +326,51 @@ mod tests {
 
     #[test]
     fn timestamps_format_correctly() {
+        assert_eq!(utc_date(0), "1970-01-01");
+        assert_eq!(utc_date(951_868_799), "2000-02-29");
         assert_eq!(utc_timestamp(UNIX_EPOCH), "19700101T000000000Z");
         // 2000-02-29 12:34:56.789 UTC (leap day)
         let t = UNIX_EPOCH + Duration::from_millis(951_827_696_789);
         assert_eq!(utc_timestamp(t), "20000229T123456789Z");
         let t = UNIX_EPOCH + Duration::from_secs(1_798_761_599); // 2026-12-31 23:59:59
         assert_eq!(utc_timestamp(t), "20261231T235959000Z");
+    }
+
+    #[test]
+    fn oversized_files_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        fs::write(&path, [0u8; 100]).unwrap();
+        assert_eq!(read_limited(&path, 100).unwrap().len(), 100);
+        assert!(matches!(read_limited(&path, 99), Err(StoreError::TooLarge)));
+        // No size to go by, and it never ends.
+        #[cfg(unix)]
+        assert!(matches!(
+            read_limited(Path::new("/dev/zero"), 1000),
+            Err(StoreError::TooLarge)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planted_temp_files_are_not_reused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.vault");
+        let tmp = dir.path().join("v.vault.tmp");
+        let victim = dir.path().join("victim");
+        fs::write(&victim, b"precious").unwrap();
+        std::os::unix::fs::symlink(&victim, &tmp).unwrap();
+        write(&path, b"one", None, 0).unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+        assert!(!fs::symlink_metadata(&path).unwrap().is_symlink());
+
+        fs::write(&tmp, b"loose").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o666)).unwrap();
+        write(&path, b"two", None, 0).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
@@ -381,6 +487,11 @@ mod tests {
         write(&b, b"b1", Some(&fb), 1).unwrap();
         assert_eq!(list_backups(&a).unwrap().len(), 1);
         assert_eq!(fs::read(&list_backups(&b).unwrap()[0]).unwrap(), b"b0");
+
+        assert_eq!(delete_backups(&a).unwrap(), 1);
+        assert!(list_backups(&a).unwrap().is_empty());
+        assert_eq!(list_backups(&b).unwrap().len(), 1, "b's are untouched");
+        assert_eq!(fs::read(&a).unwrap(), b"a1");
     }
 
     #[cfg(unix)]

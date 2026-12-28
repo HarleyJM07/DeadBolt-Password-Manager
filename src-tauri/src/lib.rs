@@ -5,8 +5,12 @@ mod clipboard;
 mod commands;
 mod dto;
 mod error;
+mod files;
+mod history;
 mod instance;
 mod key_memory;
+mod navigation;
+mod password;
 mod private_file;
 mod quick_unlock;
 mod state;
@@ -24,6 +28,10 @@ pub const LOCKED_EVENT: &str = "vault-locked";
 /// How often the idle check runs. Auto-lock fires within this much of the
 /// configured timeout.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Wait before watching for OS events again after that failed (D-Bus
+/// restarted, no logind).
+const WATCH_RETRY: Duration = Duration::from_secs(30);
 
 /// A second copy was started: hide its window, say so, and quit before it
 /// starts any background work.
@@ -53,7 +61,11 @@ pub fn run() {
         }
     }
     key_memory::install();
+    vault_core::store::set_file_creator(platform::create_private_file);
+    let mut context = tauri::generate_context!();
+    navigation::cut_off_network(context.config_mut());
     tauri::Builder::default()
+        .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -68,7 +80,14 @@ pub fn run() {
                 .app_local_data_dir()
                 .ok()
                 .map(|dir| dir.join("quick-unlock.json"));
-            app.manage(state::AppState::load(config_path, quick_unlock_path));
+            let history_path = quick_unlock_path
+                .as_ref()
+                .map(|p| p.with_file_name("history.json"));
+            app.manage(state::AppState::load(
+                config_path,
+                quick_unlock_path,
+                history_path,
+            ));
             app.manage(updates::Updates::default());
 
             let lock_path = app
@@ -105,26 +124,37 @@ pub fn run() {
             // idle auto-lock still applies.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let _ = platform::watch(move |event| {
-                    if handle.state::<state::AppState>().lock() {
-                        let reason = match event {
-                            platform::OsEvent::SessionLocked => "session-locked",
-                            platform::OsEvent::Suspending => "suspending",
-                        };
-                        let _ = handle.emit(LOCKED_EVENT, reason);
+                loop {
+                    let handle = handle.clone();
+                    let watch = platform::watch(move |event| {
+                        if handle.state::<state::AppState>().lock() {
+                            let reason = match event {
+                                platform::OsEvent::SessionLocked => "session-locked",
+                                platform::OsEvent::Suspending => "suspending",
+                            };
+                            let _ = handle.emit(LOCKED_EVENT, reason);
+                        }
+                    });
+                    // Ok: it carries on by itself (Windows).
+                    if watch.await.is_ok() {
+                        break;
                     }
-                })
-                .await;
+                    // On a blocking thread, since tokio isn't a dependency here.
+                    let _ =
+                        tauri::async_runtime::spawn_blocking(|| thread::sleep(WATCH_RETRY)).await;
+                }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_status,
+            commands::choose_file,
             commands::create_vault,
             commands::open_vault,
             commands::unlock,
             commands::lock,
             commands::overwrite_vault_file,
+            commands::accept_older_version,
             commands::list_entries,
             commands::list_folders,
             commands::list_tags,
@@ -152,9 +182,12 @@ pub fn run() {
             commands::quick_unlock,
             commands::has_recovery_key,
             commands::create_recovery_key,
+            commands::replace_recovery_key,
             commands::remove_recovery_key,
             commands::unlock_with_recovery_key,
             commands::change_master_password,
+            commands::password_strength,
+            commands::delete_backups,
             commands::get_unlock_cost,
             commands::set_unlock_cost,
             commands::import_preview,
@@ -165,6 +198,12 @@ pub fn run() {
             commands::check_for_updates,
             commands::install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while starting the application")
+        .run(|app, event| {
+            // The timer that clears a copied secret ends with the process.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<state::AppState>().lock_before_exit();
+            }
+        });
 }

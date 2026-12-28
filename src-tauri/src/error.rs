@@ -11,6 +11,10 @@ pub enum ApiError {
     NoVault,
     #[error("The vault is locked")]
     Locked,
+    #[error("The vault was locked while it was being opened. Unlock it again.")]
+    LockedMeanwhile,
+    #[error("Set a new master password first")]
+    MustChangePassword,
     #[error("Entry not found")]
     EntryNotFound,
     #[error("That field doesn't exist on this entry")]
@@ -23,6 +27,10 @@ pub enum ApiError {
     Generator(#[from] GeneratorError),
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "This password is easy to guess. Choose a stronger one, or confirm that you want to use it anyway."
+    )]
+    WeakPassword,
     #[error(transparent)]
     Keystore(#[from] KeystoreError),
     #[error("{0}")]
@@ -39,11 +47,15 @@ impl ApiError {
     fn kind(&self) -> &'static str {
         match self {
             Self::NoVault => "noVault",
-            Self::Locked => "locked",
+            Self::Locked | Self::LockedMeanwhile => "locked",
+            Self::MustChangePassword => "mustChangePassword",
             Self::EntryNotFound | Self::Model(ModelError::UnknownEntry) => "notFound",
             Self::Vault(vault_core::Error::WrongPassword) => "wrongPassword",
             Self::Vault(vault_core::Error::WrongRecoveryKey) => "wrongRecoveryKey",
-            Self::Vault(vault_core::Error::NoRecoveryKey) => "invalid",
+            Self::Vault(
+                vault_core::Error::NoRecoveryKey | vault_core::Error::RecoveryKeyExists,
+            ) => "invalid",
+            Self::WeakPassword => "weakPassword",
             Self::Vault(vault_core::Error::QuickUnlockRejected)
             | Self::Keystore(KeystoreError::NotFound) => "quickUnlockInvalid",
             Self::QuickUnlockNotReady(_) => "quickUnlockNotReady",

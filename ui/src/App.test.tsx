@@ -26,8 +26,9 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
   const backend = mockBackend({
     ...MAIN_SCREEN,
     app_status: () => status({ state }),
-    "plugin:dialog|save": "/home/me/passwords", // no extension typed
+    choose_file: "/home/me/passwords.vault",
     create_vault: () => void (state = "unlocked"),
+    password_strength: 3,
     create_recovery_key: "AAAA-BBBB-CCCC",
   });
   const user = userEvent.setup();
@@ -46,12 +47,15 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
 
   await user.type(screen.getByLabelText("Confirm master password"), " but longer");
   await user.click(create);
+  expect(backend.args("choose_file")).toEqual([{ purpose: "createVault" }]);
   expect(backend.args("create_vault")).toEqual([
-    { path: "/home/me/passwords.vault", password: "short but longer" },
+    { password: "short but longer", acceptWeak: false },
   ]);
 
-  await user.click(await screen.findByRole("button", { name: "Create recovery key" }));
+  await user.type(await screen.findByLabelText("Master password"), "short but longer");
+  await user.click(screen.getByRole("button", { name: "Create recovery key" }));
   await screen.findByText("AAAA-BBBB-CCCC");
+  expect(backend.args("create_recovery_key")).toEqual([{ password: "short but longer" }]);
   const done = screen.getByRole("button", { name: "Done" });
   expect(done).toHaveProperty("disabled", true);
   await user.click(screen.getByRole("checkbox"));
@@ -60,6 +64,36 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
   await screen.findByText("Nothing here.");
   expect(document.body.textContent).not.toContain("AAAA-BBBB-CCCC");
   expect(backend.unexpected).toEqual([]);
+});
+
+test("a weak master password is only used if the user insists", async () => {
+  const backend = mockBackend({
+    app_status: status({ state: "noVault" }),
+    choose_file: "/home/me/passwords.vault",
+    password_strength: ({ password }: Record<string, unknown>) => (password === "password" ? 0 : 1),
+    create_vault: fails("other", "stop here"),
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  const create = await screen.findByRole("button", { name: "Create vault" });
+  await user.click(screen.getByRole("button", { name: "Choose location…" }));
+  await user.type(screen.getByLabelText("Master password"), "password");
+  await user.type(screen.getByLabelText("Confirm master password"), "password1");
+  await screen.findByText(/Very weak/);
+  const accept = () => screen.getByRole("checkbox", { name: "Use this weak password anyway" });
+  await user.click(accept());
+
+  // Accepting one password says nothing about the next.
+  await user.type(screen.getByLabelText("Master password"), "1");
+  await screen.findByText(/Strength: Weak/);
+  expect(accept()).toHaveProperty("checked", false);
+  expect(create).toHaveProperty("disabled", true);
+  await user.click(accept());
+  await user.click(create);
+  await screen.findByText("stop here");
+  expect(backend.args("create_vault")).toEqual([
+    { password: "password1", acceptWeak: true },
+  ]);
 });
 
 test("when Rust locks the vault, everything it held leaves the page", async () => {
@@ -106,7 +140,8 @@ test("after a recovery unlock, nothing is shown until a new password is set", as
   const backend = mockBackend({
     ...MAIN_SCREEN,
     app_status: () => status({ mustChangePassword }),
-    change_master_password: () => void (mustChangePassword = false),
+    change_master_password: () => ((mustChangePassword = false), "NEWK-EYYY"),
+    password_strength: 4,
   });
   const user = userEvent.setup();
   render(<App />);
@@ -117,8 +152,16 @@ test("after a recovery unlock, nothing is shown until a new password is set", as
   await user.type(screen.getByLabelText("New master password"), "a new password");
   await user.type(screen.getByLabelText("Confirm new password"), "a new password");
   await user.click(screen.getByRole("button", { name: "Change password" }));
+
+  // The key that was used is replaced: the new one must be saved first.
+  await screen.findByText("NEWK-EYYY");
+  expect(backend.args("list_entries")).toEqual([]);
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByText("Nothing here.");
-  expect(backend.args("change_master_password")).toEqual([{ current: null, newPassword: "a new password" }]);
+  expect(backend.args("change_master_password")).toEqual([
+    { current: null, newPassword: "a new password", acceptWeak: false },
+  ]);
 });
 
 test("a file changed by another program is only overwritten when the user says so", async () => {
@@ -219,4 +262,18 @@ test("deleting for good asks first, and Enter twice doesn't confirm", async () =
   await user.click(screen.getByRole("button", { name: "Delete all" }));
   await screen.findByText("Nothing here.");
   expect(backend.args("empty_trash")).toHaveLength(1);
+});
+
+test("an older version of the vault file is pointed out until it is accepted", async () => {
+  let olderVersion = true;
+  const backend = mockBackend({
+    ...MAIN_SCREEN,
+    app_status: () => status({ olderVersion }),
+    accept_older_version: () => void (olderVersion = false),
+  });
+  render(<App />);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/older version/);
+  await userEvent.click(screen.getByRole("button", { name: "Use this version" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(backend.args("accept_older_version")).toHaveLength(1);
 });

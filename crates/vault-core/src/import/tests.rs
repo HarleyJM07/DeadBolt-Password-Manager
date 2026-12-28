@@ -417,3 +417,57 @@ fn mutated_inputs_never_panic() {
         }
     }
 }
+
+/// A JSON export with one login in each of these folders.
+fn export_with_folders(names: &[String]) -> String {
+    let folders: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| serde_json::json!({ "id": i.to_string(), "name": name }))
+        .collect();
+    let items: Vec<_> = (0..names.len())
+        .map(|i| serde_json::json!({ "type": 1, "name": "x", "folderId": i.to_string() }))
+        .collect();
+    serde_json::json!({ "folders": folders, "items": items }).to_string()
+}
+
+#[test]
+fn absurd_folder_structures_are_refused() {
+    let nested = |depth| vec!["a"; depth].join("/");
+    let error =
+        |names: &[String]| parse_bitwarden(export_with_folders(names).as_bytes()).unwrap_err();
+    assert_eq!(
+        error(&[nested(MAX_FOLDER_DEPTH + 1)]),
+        ImportError::FoldersTooDeep
+    );
+    assert_eq!(error(&[nested(2_000)]), ImportError::FoldersTooDeep);
+    assert_eq!(
+        error(&["a".repeat(MAX_FOLDER_NAME_BYTES + 1)]),
+        ImportError::FolderNameTooLong
+    );
+    let many: Vec<String> = (0..=MAX_FOLDERS).map(|i| i.to_string()).collect();
+    assert_eq!(error(&many), ImportError::TooManyFolders);
+    let csv = format!(
+        "folder,type,name,login_password\n{},login,x,y\n",
+        nested(MAX_FOLDER_DEPTH + 1)
+    );
+    assert_eq!(
+        parse_bitwarden(csv.as_bytes()).unwrap_err(),
+        ImportError::FoldersTooDeep
+    );
+}
+
+#[test]
+fn folders_up_to_the_limits_import() {
+    let mut names: Vec<String> = (0..MAX_FOLDERS - MAX_FOLDER_DEPTH)
+        .map(|i| i.to_string())
+        .collect();
+    names.push(vec!["a"; MAX_FOLDER_DEPTH].join(" / "));
+    let plan = parse_bitwarden(export_with_folders(&names).as_bytes()).unwrap();
+    let mut vault = Vault::new();
+    assert_eq!(plan.summary(&vault).new_folders, MAX_FOLDERS);
+    plan.apply(&mut vault, 0).unwrap();
+    assert_eq!(vault.folders().len(), MAX_FOLDERS);
+    let reopened = Vault::from_bytes(&vault.to_bytes().unwrap()).unwrap();
+    assert_eq!(reopened, vault);
+}

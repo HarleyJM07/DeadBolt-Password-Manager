@@ -1,17 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The only permissions the main window gets: this app's own commands, the open/save file dialogs for choosing a vault, and listening for the backend's lock event. No filesystem, shell, HTTP or updater-plugin access: update checks go through this app's own commands.",
+  "description": "The only permissions the main window gets: this app's own commands and listening for the backend's lock event. No filesystem, dialog, shell, HTTP or updater-plugin access: file dialogs and update checks go through this app's own commands.",
   "windows": [
     "main"
   ],
   "permissions": [
     "allow-app-status",
+    "allow-choose-file",
     "allow-create-vault",
     "allow-open-vault",
     "allow-unlock",
     "allow-lock",
     "allow-overwrite-vault-file",
+    "allow-accept-older-version",
     "allow-list-entries",
     "allow-list-folders",
     "allow-list-tags",
@@ -39,9 +41,12 @@
     "allow-quick-unlock",
     "allow-has-recovery-key",
     "allow-create-recovery-key",
+    "allow-replace-recovery-key",
     "allow-remove-recovery-key",
     "allow-unlock-with-recovery-key",
     "allow-change-master-password",
+    "allow-password-strength",
+    "allow-delete-backups",
     "allow-get-unlock-cost",
     "allow-set-unlock-cost",
     "allow-import-preview",
@@ -51,8 +56,6 @@
     "allow-update-status",
     "allow-check-for-updates",
     "allow-install-update",
-    "dialog:allow-open",
-    "dialog:allow-save",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
