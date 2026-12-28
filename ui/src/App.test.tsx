@@ -26,7 +26,7 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
   const backend = mockBackend({
     ...MAIN_SCREEN,
     app_status: () => status({ state }),
-    "plugin:dialog|save": "/home/me/passwords", // no extension typed
+    choose_file: "/home/me/passwords.vault",
     create_vault: () => void (state = "unlocked"),
     password_strength: 3,
     create_recovery_key: "AAAA-BBBB-CCCC",
@@ -47,8 +47,9 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
 
   await user.type(screen.getByLabelText("Confirm master password"), " but longer");
   await user.click(create);
+  expect(backend.args("choose_file")).toEqual([{ purpose: "createVault" }]);
   expect(backend.args("create_vault")).toEqual([
-    { path: "/home/me/passwords.vault", password: "short but longer", acceptWeak: false },
+    { password: "short but longer", acceptWeak: false },
   ]);
 
   await user.type(await screen.findByLabelText("Master password"), "short but longer");
@@ -68,7 +69,7 @@ test("creating a vault offers a recovery key, shown until the user says it is sa
 test("a weak master password is only used if the user insists", async () => {
   const backend = mockBackend({
     app_status: status({ state: "noVault" }),
-    "plugin:dialog|save": "/home/me/passwords.vault",
+    choose_file: "/home/me/passwords.vault",
     password_strength: ({ password }: Record<string, unknown>) => (password === "password" ? 0 : 1),
     create_vault: fails("other", "stop here"),
   });
@@ -91,7 +92,7 @@ test("a weak master password is only used if the user insists", async () => {
   await user.click(create);
   await screen.findByText("stop here");
   expect(backend.args("create_vault")).toEqual([
-    { path: "/home/me/passwords.vault", password: "password1", acceptWeak: true },
+    { password: "password1", acceptWeak: true },
   ]);
 });
 

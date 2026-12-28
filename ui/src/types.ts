@@ -221,6 +221,9 @@ export interface UpdateStatus {
   available: UpdateInfo | null;
 }
 
+/** What a file is chosen for. Rust shows the dialog and remembers the file. */
+export type FilePurpose = "createVault" | "openVault" | "exportBackup" | "importBitwarden";
+
 export interface ApiError {
   kind:
     | "noVault"

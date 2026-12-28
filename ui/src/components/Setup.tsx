@@ -1,10 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, isApiError } from "../api";
 import { focusOnMount, invalid } from "./a11y";
 import { PasswordStrength, useNewPassword } from "./strength";
 
-const FILTERS = [{ name: "Vault", extensions: ["vault"] }];
 
 /** First run, or "Open a different vault": create a new vault or open one. */
 export default function Setup({
@@ -31,12 +29,12 @@ export default function Setup({
   };
 
   const choose = async () => {
-    const picked =
-      mode === "create"
-        ? await save({ defaultPath: "passwords.vault", filters: FILTERS })
-        : await open({ multiple: false, directory: false, filters: FILTERS });
-    if (typeof picked === "string") {
-      setPath(mode === "create" && !picked.endsWith(".vault") ? `${picked}.vault` : picked);
+    setError(null);
+    try {
+      const picked = await api.chooseFile(mode === "create" ? "createVault" : "openVault");
+      if (picked !== null) setPath(picked);
+    } catch (e) {
+      setError(errorMessage(e));
     }
   };
 
@@ -46,12 +44,12 @@ export default function Setup({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canSubmit || !path) return;
+    if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
-      if (mode === "create") await api.createVault(path, password, fresh.accepted);
-      else await api.openVault(path, password);
+      if (mode === "create") await api.createVault(password, fresh.accepted);
+      else await api.openVault(password);
       setPassword("");
       setConfirm("");
       onDone(mode === "create");

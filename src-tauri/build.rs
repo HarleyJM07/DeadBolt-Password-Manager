@@ -3,6 +3,7 @@
 /// capability file doesn't explicitly allow.
 const COMMANDS: &[&str] = &[
     "app_status",
+    "choose_file",
     "create_vault",
     "open_vault",
     "unlock",

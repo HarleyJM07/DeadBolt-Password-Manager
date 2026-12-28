@@ -69,6 +69,7 @@ Update details:
 - **Copy happens in Rust.** `copy_field(entry_id, field)` writes to the clipboard from the backend, so the secret never passes through JS.
 - Editing sends new secret values to Rust once, on save.
 - The webview can only navigate to the app's own page (`navigation.rs`); the CSP doesn't cover navigation, which could otherwise carry data out in a URL.
+- File dialogs are opened by Rust (`files.rs`), which keeps the chosen path for the command it was chosen for. The webview only gets the path to show it; no command takes one from it.
 - Tauri configuration: a strict CSP, no remote content, a minimal capability allowlist, no shell or fs plugins exposed to the webview, and devtools disabled in release builds.
 
 ## 4. Cryptography
@@ -237,7 +238,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Property tests for the generator (length, character classes, distribution sanity).
 - Integration tests for the full flow: create, add, lock, unlock, back up and restore.
 - Frontend: component tests (Vitest + Testing Library, `ui/src/**/*.test.tsx`), with the Rust side mocked at the IPC boundary. One test checks that the UI, the command handler, `build.rs` and the capability file agree on the list of commands, and that the webview is granted nothing else.
-- End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: create a vault, add, reveal, search, try to send data out of the webview, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs, the clipboard, quick unlock, and OS lock and sleep events.
+- End-to-end smoke tests (`e2e/`) drive a debug build through WebDriver on Windows and Linux CI: open a vault (a copy of a test vector, since creating one takes a native dialog), delete, add, reveal, search, try to send data out of the webview or name a file from it, lock and unlock, trash and restore, change the unlock time, recover with the recovery key, restart. Not covered: native file dialogs and what needs one (creating a vault, choosing one, export, import), the clipboard, quick unlock, and OS lock and sleep events.
 - AppImage update test (`e2e/update.test.ts`, Linux CI): two release builds that differ only in version, signed with a throwaway key the way the release workflow does it and served from localhost. The old one must refuse a tampered package, install the good one and restart as the new version, with no helper process or mount left from the old one; the vault must still open. Not covered: the real endpoint and signing key, MSI updates, and updates from versions already released.
 - CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the frontend type check and tests, the end-to-end and update tests, and builds the packages on both OSes.
 

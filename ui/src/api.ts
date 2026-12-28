@@ -8,6 +8,7 @@ import type {
   EntrySummary,
   EntryView,
   FieldRef,
+  FilePurpose,
   Folder,
   Generated,
   PassphraseOptions,
@@ -32,10 +33,15 @@ export function errorMessage(e: unknown): string {
 
 export const api = {
   status: () => invoke<Status>("app_status"),
+  /**
+   * Shows a file dialog. Returns the chosen path, only to show it: the
+   * command for that purpose uses the file by itself. Null if cancelled.
+   */
+  chooseFile: (purpose: FilePurpose) => invoke<string | null>("choose_file", { purpose }),
   /** `acceptWeak`: the user confirmed a password that is easy to guess. */
-  createVault: (path: string, password: string, acceptWeak: boolean) =>
-    invoke<void>("create_vault", { path, password, acceptWeak }),
-  openVault: (path: string, password: string) => invoke<void>("open_vault", { path, password }),
+  createVault: (password: string, acceptWeak: boolean) =>
+    invoke<void>("create_vault", { password, acceptWeak }),
+  openVault: (password: string) => invoke<void>("open_vault", { password }),
   unlock: (password: string) => invoke<void>("unlock", { password }),
   lock: () => invoke<void>("lock"),
   overwriteVaultFile: () => invoke<void>("overwrite_vault_file"),
@@ -97,12 +103,12 @@ export const api = {
     invoke<UnlockCost>("set_unlock_cost", { password, seconds }),
 
   /** Rust reads and parses the file; returns only the preview. */
-  importPreview: (path: string) => invoke<ImportSummary>("import_preview", { path }),
+  importPreview: () => invoke<ImportSummary>("import_preview"),
   importCommit: () => invoke<number>("import_commit"),
   importCancel: () => invoke<void>("import_cancel"),
   /** `master` is the vault's own password, `password` the new one for the backup. */
-  exportBackup: (path: string, master: string, password: string, acceptWeak: boolean) =>
-    invoke<void>("export_backup", { path, master, password, acceptWeak }),
+  exportBackup: (master: string, password: string, acceptWeak: boolean) =>
+    invoke<void>("export_backup", { master, password, acceptWeak }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
   installUpdate: () => invoke<void>("install_update"),

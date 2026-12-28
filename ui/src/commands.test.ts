@@ -27,8 +27,6 @@ test("the capability file allows the same commands, plus only what is listed her
   expect(capabilities.permissions.filter((p) => !p.startsWith("allow-")).sort()).toEqual([
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "dialog:allow-open",
-    "dialog:allow-save",
   ]);
 });
 

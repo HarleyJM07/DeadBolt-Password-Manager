@@ -7,15 +7,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { App, Profile, annotate, describe } from "./driver.ts";
+import { App, Profile, TEST_VAULT_PASSWORD as PASSWORD, annotate, describe } from "./driver.ts";
 
-const PASSWORD = "correct horse battery staple";
 const NEW_PASSWORD = "a different long password";
 const SECRET = "s3cret-Entry-pw";
 
@@ -27,7 +26,6 @@ let failed = false;
 
 before(async () => {
   profile = new Profile();
-  vault = join(profile.dir, "test.vault");
   app = await App.start(profile);
 });
 after(async () => {
@@ -61,14 +59,31 @@ async function unlock(password: string) {
 
 step("first run offers to create a vault", async () => {
   await app.see("Create a new vault");
-  // The save dialog is a native window WebDriver can't reach, so make the
-  // vault through IPC. Setup.tsx is covered by the component tests.
-  const create = (password: string, acceptWeak: boolean) =>
-    app.invoke("create_vault", { path: vault, password, acceptWeak });
-  assert.match(JSON.stringify(await create("password", false)), /weakPassword/);
-  assert.match(JSON.stringify(await create("short", true)), /at least 8 characters/);
-  assert.deepEqual(await create(PASSWORD, false), { ok: null });
-  await app.refresh();
+  const create = (args: object) => app.invoke("create_vault", { acceptWeak: false, ...args });
+  assert.match(JSON.stringify(await create({ password: "password" })), /weakPassword/);
+  assert.match(JSON.stringify(await create({ password: "short", acceptWeak: true })), /at least 8 characters/);
+
+  // Only the user can choose where files are read and written.
+  const path = join(profile.dir, "from-the-page.vault");
+  assert.match(JSON.stringify(await create({ password: PASSWORD, path })), /Choose a file first/);
+  assert.match(JSON.stringify(await app.invoke("open_vault", { password: PASSWORD, path })), /Choose a file first/);
+  assert.ok(!existsSync(path));
+});
+
+step("an existing vault opens, and entries can be deleted for good", async () => {
+  await app.stop();
+  vault = profile.addVault();
+  app = await App.start(profile);
+  await app.see("Vault locked");
+  await unlock(PASSWORD);
+  await app.click(item("Recovered"));
+  await app.button("Move to trash");
+  await app.button("Trash");
+  await app.click(item("Recovered"));
+  await app.button("Delete forever");
+  await app.button("Delete");
+  await app.see("Nothing here.");
+  await app.button("All items");
   await app.see("Nothing here.");
 });
 
@@ -119,7 +134,7 @@ step("search finds entries, but never by password", async () => {
 });
 
 step("the webview can't use anything it wasn't granted", async () => {
-  for (const cmd of ["plugin:dialog|message", "plugin:updater|check", "plugin:event|emit"]) {
+  for (const cmd of ["plugin:dialog|message", "plugin:dialog|open", "plugin:dialog|save", "plugin:updater|check", "plugin:event|emit"]) {
     const { error } = await app.invoke(cmd, {});
     assert.match(String(error), /not allowed/, cmd);
   }
@@ -193,13 +208,13 @@ step("the unlock time can be changed", async () => {
 });
 
 step("a recovery key resets a forgotten password", async () => {
-  await app.button("Create recovery key");
+  await app.click("//div[span[normalize-space()='Recovery key']]//button[normalize-space()='Replace…']");
   const confirm = "//div[@role='group']//form//input[@type='password']";
   await app.type(confirm, "not the password");
-  await app.button("Create key");
+  await app.button("Replace recovery key");
   await app.see("Your master password is wrong.");
   await app.type(confirm, PASSWORD);
-  await app.button("Create key");
+  await app.button("Replace recovery key");
   await app.see("This is the only time it is shown.");
   recoveryKey = /(?:[A-Z2-7]{4}-){13}[A-Z2-7]{4}/.exec(await app.text())?.[0] ?? "";
   assert.ok(recoveryKey, "recovery key shown");

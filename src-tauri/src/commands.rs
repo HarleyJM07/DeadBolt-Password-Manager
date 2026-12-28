@@ -23,6 +23,7 @@ use crate::dto::{
     UnlockCost, VaultState, keystore_kind_name,
 };
 use crate::error::{ApiError, ApiResult};
+use crate::files::{self, FilePurpose};
 use crate::password;
 use crate::quick_unlock;
 use crate::state::{AppState, UnlockMethod, UnlockTicket};
@@ -109,15 +110,27 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
     }
 }
 
+/// Let the user choose a file, for the command that `purpose` names to use.
+/// Returns its path to show, or null if they cancel.
+#[tauri::command]
+pub async fn choose_file(app: AppHandle, purpose: FilePurpose) -> ApiResult<Option<String>> {
+    blocking(move || {
+        let path = files::choose(&app, &app.state::<AppState>().files, purpose)?;
+        Ok(path.map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
+/// Create a vault in the file chosen for it.
 #[tauri::command]
 pub async fn create_vault(
     app: AppHandle,
-    path: PathBuf,
     password: SecretString,
     accept_weak: bool,
 ) -> ApiResult<()> {
     password::check_new(&password, accept_weak)?;
     let state = app.state::<AppState>();
+    let path = state.files.get(FilePurpose::CreateVault)?;
     let ticket = state.unlock_ticket();
     let backups = state.config().backup_count;
     let session = blocking(move || {
@@ -130,12 +143,18 @@ pub async fn create_vault(
         )?)
     })
     .await?;
+    state.files.used(FilePurpose::CreateVault);
     finish_unlock(&app, session, UnlockMethod::Password, ticket)
 }
 
+/// Open the vault in the file chosen for it.
 #[tauri::command]
-pub async fn open_vault(app: AppHandle, path: PathBuf, password: SecretString) -> ApiResult<()> {
-    unlock_with_password(&app, path, password).await
+pub async fn open_vault(app: AppHandle, password: SecretString) -> ApiResult<()> {
+    let files = &app.state::<AppState>().files;
+    let path = files.get(FilePurpose::OpenVault)?;
+    unlock_with_password(&app, path, password).await?;
+    files.used(FilePurpose::OpenVault);
+    Ok(())
 }
 
 #[tauri::command]
@@ -648,14 +667,16 @@ pub async fn set_unlock_cost(
 
 // ---- import (SPEC.md §8) ----------------------------------------------------------
 
-/// Read and parse an export file, keep the result in Rust, and return a
-/// preview (counts and skipped item names; no secrets).
+/// Read and parse the export file chosen for it, keep the result in Rust, and
+/// return a preview (counts and skipped item names; no secrets).
 #[tauri::command]
-pub async fn import_preview(app: AppHandle, path: PathBuf) -> ApiResult<ImportSummary> {
+pub async fn import_preview(app: AppHandle) -> ApiResult<ImportSummary> {
     let state = app.state::<AppState>();
     if !state.is_unlocked() {
         return Err(ApiError::Locked);
     }
+    let path = state.files.get(FilePurpose::ImportBitwarden)?;
+    state.files.used(FilePurpose::ImportBitwarden);
     let plan = blocking(move || {
         let bytes = read_export(&path)?;
         Ok(import::parse_bitwarden(&bytes)?)
@@ -697,17 +718,18 @@ pub fn import_cancel(state: State<'_, AppState>) {
 
 /// Write an encrypted copy of the vault, protected by `password` only.
 /// Needs the `master` password: the copy opens without it from then on.
-/// `path` comes from the save dialog, which has already confirmed
-/// replacing an existing file.
+/// It goes to the file chosen for it, and the dialog has already confirmed
+/// replacing an existing one.
 #[tauri::command]
 pub async fn export_backup(
     app: AppHandle,
-    path: PathBuf,
     master: SecretString,
     password: SecretString,
     accept_weak: bool,
 ) -> ApiResult<()> {
     password::check_new(&password, accept_weak)?;
+    let state = app.state::<AppState>();
+    let path = state.files.get(FilePurpose::ExportBackup)?;
     // A snapshot, so the state lock isn't held during the KDF runs.
     let (vault, open_path, kdf) = with_password(&app, move |s| {
         s.check_password(master.expose())?;
@@ -729,7 +751,9 @@ pub async fn export_backup(
             true,
         )?)
     })
-    .await
+    .await?;
+    state.files.used(FilePurpose::ExportBackup);
+    Ok(())
 }
 
 /// Whether two paths name the same file. `candidate` may not exist yet, so

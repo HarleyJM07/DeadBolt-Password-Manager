@@ -5,6 +5,7 @@ mod clipboard;
 mod commands;
 mod dto;
 mod error;
+mod files;
 mod instance;
 mod key_memory;
 mod navigation;
@@ -137,6 +138,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_status,
+            commands::choose_file,
             commands::create_vault,
             commands::open_vault,
             commands::unlock,

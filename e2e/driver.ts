@@ -6,7 +6,7 @@
 // runners work, so the app is started first and the driver attached to it.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,6 +15,9 @@ const WINDOWS = process.platform === "win32";
 const APP_ID = "io.github.harleyjm07.deadbolt";
 const APP = resolve(import.meta.dirname, "../target/debug", WINDOWS ? "deadbolt.exe" : "deadbolt");
 const PORT = 4544;
+/** Its password is TEST_VAULT_PASSWORD; it holds one login and has a recovery key. */
+const TEST_VAULT = resolve(import.meta.dirname, "../crates/vault-core/tests/vectors/v1_recovery.vault");
+export const TEST_VAULT_PASSWORD = "correct horse battery staple";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 /** Generous: unlocking runs Argon2, and CI machines are slow. */
 const TIMEOUT_MS = 30_000;
@@ -45,7 +48,24 @@ export class Profile {
     }
     // No update check: the tests must not depend on the network.
     mkdirSync(this.config, { recursive: true });
-    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false }));
+    this.configure();
+  }
+
+  private configure(settings: object = {}) {
+    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false, ...settings }));
+  }
+
+  /**
+   * Make a copy of the test vault the one the app offers to unlock, and
+   * return its path. Vault files are chosen in native dialogs, which
+   * WebDriver can't reach and the app has no way around. Call before
+   * starting the app.
+   */
+  addVault(): string {
+    const vault = join(this.dir, "test.vault");
+    copyFileSync(TEST_VAULT, vault);
+    this.configure({ lastVaultPath: vault });
+    return vault;
   }
 
   /**

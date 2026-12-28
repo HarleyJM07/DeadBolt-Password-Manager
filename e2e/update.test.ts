@@ -12,14 +12,11 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { NEW_APPIMAGE, NEW_VERSION, OLD_APPIMAGE, OLD_VERSION, UPDATE_PORT } from "./build-update.ts";
-import { App, Profile, annotate, describe, until } from "./driver.ts";
-
-const PASSWORD = "correct horse battery staple";
+import { App, Profile, TEST_VAULT_PASSWORD as PASSWORD, annotate, describe, until } from "./driver.ts";
 
 let profile: Profile;
 let app: App | undefined;
 let appImage: string;
-let vault: string;
 let oldHelper: number;
 let failed = false;
 
@@ -48,7 +45,7 @@ before(async () => {
   // AppImages mount themselves here; apart from any the developer has open.
   profile.env.TMPDIR = join(profile.dir, "tmp");
   mkdirSync(profile.env.TMPDIR);
-  vault = join(profile.dir, "test.vault");
+  profile.addVault();
   appImage = join(profile.dir, "DeadBolt.AppImage");
   copyFileSync(OLD_APPIMAGE, appImage);
   app = await App.start(profile, appImage);
@@ -106,15 +103,19 @@ const pages = (mount: string) =>
       readlinkSync(`${proc}/cwd`).startsWith(mount),
   );
 
+async function unlock() {
+  await app!.see("Vault locked");
+  await app!.type("//input[@id='pw']", PASSWORD);
+  await app!.button("Unlock");
+}
+
 async function openSettings() {
   await app!.button("Settings");
   await app!.see("Check for updates");
 }
 
 step("the old version offers the update", async () => {
-  await app!.see("Create a new vault");
-  assert.deepEqual(await app!.invoke("create_vault", { path: vault, password: PASSWORD, acceptWeak: false }), { ok: null });
-  await app!.refresh();
+  await unlock();
   await openSettings();
   await app!.see(`You're on version ${OLD_VERSION}.`);
   await app!.button("Check now");
@@ -157,9 +158,7 @@ step("the new version opens the vault and is up to date", async () => {
   await app!.kill();
   await until("the restarted copy to stop", async () => helpers().length === 0 && mounts().length === 0);
   app = await App.start(profile, appImage);
-  await app.see("Vault locked");
-  await app.type("//input[@id='pw']", PASSWORD);
-  await app.button("Unlock");
+  await unlock();
   await openSettings();
   await app.see(`You're on version ${NEW_VERSION}.`);
   await app.button("Check now");

@@ -293,6 +293,12 @@ fn utc_timestamp(time: SystemTime) -> String {
     )
 }
 
+/// `YYYY-MM-DD` for a time in Unix seconds, for file names.
+pub fn utc_date(unix_secs: u64) -> String {
+    let (year, month, day) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 /// Days since 1970-01-01 to a proleptic Gregorian (year, month, day).
 /// Howard Hinnant's `civil_from_days`.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -316,6 +322,8 @@ mod tests {
 
     #[test]
     fn timestamps_format_correctly() {
+        assert_eq!(utc_date(0), "1970-01-01");
+        assert_eq!(utc_date(951_868_799), "2000-02-29");
         assert_eq!(utc_timestamp(UNIX_EPOCH), "19700101T000000000Z");
         // 2000-02-29 12:34:56.789 UTC (leap day)
         let t = UNIX_EPOCH + Duration::from_millis(951_827_696_789);

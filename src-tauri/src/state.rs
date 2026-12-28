@@ -14,6 +14,7 @@ use vault_core::{UnlockedVault, unix_now};
 
 use crate::clipboard::SecretClipboard;
 use crate::error::{ApiError, ApiResult};
+use crate::files::ChosenFiles;
 use crate::quick_unlock::{self, Records};
 use crate::throttle::PasswordThrottle;
 
@@ -88,6 +89,7 @@ pub struct AppState {
     activity: Mutex<Activity>,
     pub clipboard: SecretClipboard,
     pub password_throttle: PasswordThrottle,
+    pub files: ChosenFiles,
 }
 
 #[derive(Debug)]
@@ -154,6 +156,7 @@ impl AppState {
             activity: Mutex::new(Activity::now()),
             clipboard: SecretClipboard::default(),
             password_throttle: PasswordThrottle::default(),
+            files: ChosenFiles::default(),
         }
     }
 

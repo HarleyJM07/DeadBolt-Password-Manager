@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { ConfirmButton, invalid, useReturnFocus } from "./a11y";
 import { wrongMasterPassword } from "./ConfirmPassword";
@@ -35,16 +34,11 @@ export default function ExportBackup() {
     e.preventDefault();
     if (!canSubmit) return;
     setError(null);
-    const today = new Date().toISOString().slice(0, 10);
-    const picked = await save({
-      defaultPath: `passwords-backup-${today}.vault`,
-      filters: [{ name: "Vault", extensions: ["vault"] }],
-    });
-    if (typeof picked !== "string") return;
-    const path = picked.endsWith(".vault") ? picked : `${picked}.vault`;
     setBusy(true);
     try {
-      await api.exportBackup(path, master, password, fresh.accepted);
+      const path = await api.chooseFile("exportBackup");
+      if (path === null) return;
+      await api.exportBackup(master, password, fresh.accepted);
       close();
       setDone(path);
     } catch (err) {

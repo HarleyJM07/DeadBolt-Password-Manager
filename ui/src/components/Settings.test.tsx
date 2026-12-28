@@ -66,7 +66,7 @@ test("an unlock time that changes nothing says so and leaves quick unlock alone"
 
 test("a backup is exported with its own password, to a .vault file", async () => {
   const { backend, user } = await open({
-    "plugin:dialog|save": "/media/usb/backup",
+    choose_file: "/media/usb/backup.vault",
     export_backup: null,
     password_strength: 3,
   });
@@ -75,8 +75,9 @@ test("a backup is exported with its own password, to a .vault file", async () =>
   await user.type(screen.getByLabelText("Backup password"), "backup password");
   await user.type(screen.getByLabelText("Confirm backup password"), "backup password{Enter}");
   await screen.findByText("Backup saved and checked: /media/usb/backup.vault");
+  expect(backend.args("choose_file")).toEqual([{ purpose: "exportBackup" }]);
   expect(backend.args("export_backup")).toEqual([
-    { path: "/media/usb/backup.vault", master: "right", password: "backup password", acceptWeak: false },
+    { master: "right", password: "backup password", acceptWeak: false },
   ]);
 });
 
@@ -157,7 +158,7 @@ test("an import adds nothing until confirmed, then says to delete the export", a
     notes: { totpAsCustomField: 1, passkeysDropped: 0, passwordHistoryDropped: 0, linkedFieldsDropped: 0 },
   };
   const { backend, onImported, user } = await open({
-    "plugin:dialog|open": "/tmp/export.json",
+    choose_file: "/tmp/export.json",
     import_preview: preview,
     import_commit: 3,
     import_cancel: null,
