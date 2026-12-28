@@ -228,6 +228,11 @@ export class App {
     return this.call("POST", "/refresh", {});
   }
 
+  /** Run a script in the page, as an attacker who controls it could. */
+  execute(script: string, ...args: unknown[]) {
+    return this.call("POST", "/execute/sync", { script, args });
+  }
+
   /** Call a Rust command the way the UI does. Rejections come back as `error`. */
   invoke(cmd: string, args: object = {}) {
     const script = `const [cmd, args, done] = arguments;

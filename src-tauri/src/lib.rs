@@ -7,6 +7,7 @@ mod dto;
 mod error;
 mod instance;
 mod key_memory;
+mod navigation;
 mod password;
 mod private_file;
 mod quick_unlock;
@@ -59,6 +60,7 @@ pub fn run() {
     }
     key_memory::install();
     tauri::Builder::default()
+        .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {

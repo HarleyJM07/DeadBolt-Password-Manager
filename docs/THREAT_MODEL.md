@@ -92,12 +92,12 @@ The update check is the only network connection DeadBolt makes. It can be turned
 ## The app's internal boundary: the web view
 
 The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that is treated as less trusted than the Rust core:
-- It loads only DeadBolt's own bundled files, under a strict Content Security Policy (no remote content, no inline scripts). It has no file-system, shell or network access, only DeadBolt's own commands.
+- It loads only DeadBolt's own bundled files, under a strict Content Security Policy (no remote content, no inline scripts). It can't load or send anything over the network by itself, go to another page or open windows, and it has no general file-system or shell access, only DeadBolt's own commands.
 - Its form autofill is turned off, so it doesn't save usernames, addresses and other text you type into entries outside the vault. (Up to version 0.3.1 it was left on, and WebView2 on Windows may have kept some of that text in its own profile folder.)
 - Lists and search results carry no secrets. A password, card number or similar reaches the web view only when you click to reveal it, and copying goes from Rust straight to the clipboard without passing through the web view.
 
 **Residual risks**
-- If the web view were compromised while the vault is unlocked (for example through a WebKit bug), it could call the same commands the UI does, including revealing every secret. The design keeps secrets out of the web view's *routine* data; it doesn't stop an attacker who controls the web view.
+- If the web view were compromised while the vault is unlocked (for example through a WebKit bug), it could call the same commands the UI does, including revealing every secret. The design keeps secrets out of the web view's *routine* data; it doesn't stop an attacker who controls the web view. Blocking network requests and navigation makes it harder to send secrets out, not impossible: the commands that create, open, import and export files accept any path the user could use, network shares included, and a bug in the web view may get around its restrictions.
 - The master password, revealed fields and fields you are editing pass through the web view's JavaScript, which runs in a separate renderer process. Its memory can't be wiped reliably (strings are garbage-collected), and that process isn't covered by these process protections.
 
 ## Memory, disk and clipboard
