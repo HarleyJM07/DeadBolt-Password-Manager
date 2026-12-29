@@ -5,7 +5,7 @@
 // Edge driver's launch settings in elevated processes, which is how GitHub's
 // runners work, so the app is started first and the driver attached to it.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const WINDOWS = process.platform === "win32";
 const APP_ID = "io.github.harleyjm07.deadbolt";
 const APP = resolve(import.meta.dirname, "../target/debug", WINDOWS ? "deadbolt.exe" : "deadbolt");
+const CLOSE_WINDOW = resolve(import.meta.dirname, "close-window.py");
 const PORT = 4544;
 /** Its password is TEST_VAULT_PASSWORD; it holds one login and has a recovery key. */
 const TEST_VAULT = resolve(import.meta.dirname, "../crates/vault-core/tests/vectors/v1_recovery.vault");
@@ -52,7 +53,7 @@ export class Profile {
   }
 
   private configure(settings: object = {}) {
-    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false, ...settings }));
+    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false, keepRunningExplained: true, ...settings }));
   }
 
   /**
@@ -141,8 +142,10 @@ class Processes {
 export class App {
   private readonly processes: Processes;
   private readonly session: string;
+  private readonly profile: Profile;
 
-  private constructor(processes: Processes, session: string) {
+  private constructor(profile: Profile, processes: Processes, session: string) {
+    this.profile = profile;
     this.processes = processes;
     this.session = session;
   }
@@ -174,12 +177,35 @@ export class App {
     };
     try {
       const { sessionId } = (await Promise.race([processes.failed, startSession()])) as { sessionId: string };
-      return new App(processes, sessionId);
+      return new App(profile, processes, sessionId);
     } catch (e) {
       await processes.stop();
       annotate("The app didn't start", `${describe(e)}\n${profile.log()}`);
       throw e;
     }
+  }
+
+  /**
+   * Close the window the way its close button does. False if that can't be
+   * done here: on Linux it needs X11.
+   */
+  closeWindow(): boolean {
+    if (WINDOWS) {
+      execFileSync("powershell", ["-NoProfile", "-Command", "(Get-Process deadbolt | Where-Object MainWindowHandle).CloseMainWindow()"]);
+      return true;
+    }
+    const { env } = this.profile;
+    if (env.WAYLAND_DISPLAY) return false;
+    const { status, stderr } = spawnSync("python3", [CLOSE_WINDOW], { env, encoding: "utf8" });
+    if (status === 3) return false;
+    if (status !== 0) throw new Error(`closing the window failed: ${stderr}`);
+    return true;
+  }
+
+  /** Start the app once more, and return its exit code. */
+  static async startAgain(profile: Profile): Promise<number | null> {
+    const second = spawn(APP, { env: profile.env, stdio: "ignore", timeout: TIMEOUT_MS });
+    return new Promise((done, fail) => second.once("error", fail).once("exit", done));
   }
 
   async stop() {

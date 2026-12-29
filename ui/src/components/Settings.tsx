@@ -394,6 +394,22 @@ export default function Settings({
         </div>
       </div>
 
+      <GroupRow label="Closing the window">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            aria-describedby="keep-running-hint"
+            checked={settings.keepRunning}
+            onChange={(e) => update({ keepRunning: e.target.checked })}
+          />{" "}
+          Keep DeadBolt running in the tray
+        </label>
+        <p className="hint muted" id="keep-running-hint">
+          The vault stays unlocked until it locks as set above. If your desktop shows no tray icons, start
+          DeadBolt again to get the window back.
+        </p>
+      </GroupRow>
+
       <MasterPassword onChanged={() => setQuickUnlockKey((k) => k + 1)} />
       <UnlockTime onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
       <RecoveryKeySetting onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />

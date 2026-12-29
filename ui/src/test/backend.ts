@@ -57,6 +57,7 @@ export const SETTINGS: Settings = {
   autoLockMinutes: 5,
   quickUnlockDays: 14,
   checkForUpdates: true,
+  keepRunning: false,
 };
 
 export const loginView = (patch: Partial<EntryView> = {}): EntryView => ({

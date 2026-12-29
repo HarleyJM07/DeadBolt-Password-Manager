@@ -115,7 +115,8 @@ The interface runs in a web view (WebKitGTK on Linux, WebView2 on Windows) that 
 - The vault locks after a period of inactivity (5 minutes by default), when the session or screen locks, and before the computer sleeps. On Linux, sleep is held off briefly until that is done; without systemd-logind, only the inactivity lock works. Locking drops the decrypted vault and clears the clipboard if it still holds a copied secret.
 - After three wrong master passwords in a row, each further try waits longer (1 s, 2 s, 4 s, … up to 30 s). This is counted per vault file and starts again when DeadBolt restarts. It only slows guessing through the app; someone with a copy of the file isn't affected (see case 1).
 - Creating, replacing or removing the recovery key, turning on quick unlock and exporting a backup ask for the master password, so brief access to an unlocked vault doesn't give lasting access. It still shows every password in it.
-- Only one copy of DeadBolt runs at a time.
+- Only one copy of DeadBolt runs at a time. Starting it again brings up the window of the first, over a channel that only your own programs can use. All they can do with it is bring up the window.
+- If you choose "Keep DeadBolt running in the tray" (off by default), closing the window doesn't quit or lock it: the vault stays unlocked until one of the above locks it, or you do from the tray icon.
 
 ## Quick unlock
 
@@ -142,4 +143,3 @@ This section describes the design in `SPEC.md` §12. No released version contain
 - **Programs running as you.** Any of them can start the helper and claim to be the extension, and the token that connects a browser is in Chrome's profile, where they can read it. They remain out of scope, but this gives them an easier way than before to passwords in an unlocked vault. DeadBolt therefore asks the first time each login is used, so a program can't quietly collect them all. It can still get a login you already approved since DeadBolt started, or trick you into approving one. Without approval, it can find out which sites you have logins for, with their titles and usernames, by asking about one site after another.
 - **A malicious update of the extension**, for example through a stolen store account. It would get every login you fill, and could ask about sites in the same way, but not read the master password. It is published from an account with 2-step verification, and Chrome asks you again if an update wants more access to your browsing.
 - **Copies in the browser's memory** can't be wiped.
-- **Keeping DeadBolt running in the tray** means the vault can stay unlocked after you close the window, until auto-lock.

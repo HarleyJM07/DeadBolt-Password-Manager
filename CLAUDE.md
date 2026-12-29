@@ -40,7 +40,7 @@ UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.t
 
 ## Architecture
 
-Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening; the local channel to other programs of the user), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
 `src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 

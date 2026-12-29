@@ -36,6 +36,10 @@ pub struct AppConfig {
     pub check_for_updates: bool,
     /// Unix seconds of the last update check, 0 if never.
     pub last_update_check: u64,
+    /// Closing the window hides it instead of quitting.
+    pub keep_running: bool,
+    /// The user was told what that means when it first happened.
+    pub keep_running_explained: bool,
 }
 
 impl Default for AppConfig {
@@ -48,6 +52,8 @@ impl Default for AppConfig {
             quick_unlock_days: 14,
             check_for_updates: true,
             last_update_check: 0,
+            keep_running: false,
+            keep_running_explained: false,
         }
     }
 }

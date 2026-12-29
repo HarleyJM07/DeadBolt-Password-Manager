@@ -402,14 +402,20 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn update_settings(state: State<'_, AppState>, settings: Settings) -> ApiResult<Settings> {
+pub fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> ApiResult<Settings> {
     settings.validate()?;
     let config = state.update_config(|c| {
         c.clipboard_clear_seconds = settings.clipboard_clear_seconds;
         c.auto_lock_minutes = settings.auto_lock_minutes;
         c.quick_unlock_days = settings.quick_unlock_days;
         c.check_for_updates = settings.check_for_updates;
+        c.keep_running = settings.keep_running;
     })?;
+    crate::tray::update(&app);
     Ok(Settings::from(&config))
 }
 

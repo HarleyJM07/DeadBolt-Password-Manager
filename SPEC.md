@@ -210,7 +210,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - **Atomic writes:** write to a newly created `<name>.tmp` (anything already there is removed, never written through), fsync, rename over the original, then fsync the directory (Linux).
 - **Private files:** the vault, its backups and exports are created for this user only: mode 0600 on Unix; on a local Windows drive, an access list of its own (this user, administrators, SYSTEM) instead of the folder's. Every save creates a new file, so this also applies to older vaults from their next save. Network and removable drives keep the folder's access list, because the user can have another ID there and would be locked out.
 - **Rolling backups:** keep the last **N = 10** previous versions as `.vault.bak.<timestamp>` in a `backups/` folder next to the vault (N is configurable). Backups are encrypted, because they are copies of the file. Settings can delete them all, for when an old password or recovery key may be known to someone else.
-- Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, says DeadBolt is already running, and exits. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
+- Single instance: a lock file (`instance.lock` in local app data, held with `File::try_lock`) lets only one copy of the app run per user. A second copy hides its window, brings up the first one's over the local channel (§12), and exits. If the first doesn't answer within 3 seconds, it says that DeadBolt is already running. The changed-on-disk check below still guards the vault itself, for example against another machine through a synced folder.
 - The app's own files (`config.json`, `quick-unlock.json`, `history.json`) are written atomically, readable only by the user (0600 in a 0700 folder on Unix).
 - If the file on disk changed since it was loaded (e.g. through user-managed sync), warn the user and refuse to overwrite it silently.
 - **Older versions:** `history.json` in local app data keeps the fingerprints (SHA-256) of the last 500 versions of each vault file that this computer opened or saved. If an unlocked file matches one that isn't the latest, the main screen warns until the user chooses "Use this version". This was preferred to a revision number inside the vault, which would also catch old versions this computer never saw, but needs a new vault version that earlier apps can't open.
@@ -219,7 +219,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 1. **First run:** Create a new vault or open an existing one, choose the file location, and set a master password with a zxcvbn strength meter (at least 8 characters, and minimum score 3 unless the user explicitly accepts a weak password). The same rules apply to changing the password and to backup passwords, and Rust enforces them. Next, offer a recovery key with a printable sheet, then offer quick unlock.
 2. **Main window:** a sidebar with All, Favorites, type filters, folders, tags and Trash; an entry list; and an entry detail pane with reveal and copy buttons. The list is one Tab stop: arrow keys move through it and Enter opens an entry. In a small window, or with large system text, the list and the open entry take turns, with a Back button; below 480 CSS pixels everything is one column.
-3. **Settings:** auto-lock, clipboard timeout, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
+3. **Settings:** auto-lock, clipboard timeout, keep running in the tray, generator defaults, quick unlock, recovery key, change master password, unlock time (KDF parameters), backup count, update checks, and theme (light, dark or system).
 4. **Locked screen:** password field, a quick-unlock button if it is enabled, "Forgot password?" (recovery key), and "Open a different vault".
 
 ## 9. Security Requirements (checklist)
@@ -281,11 +281,11 @@ Edge reads Chrome's helper registration when it has none of its own, so it may w
 - **DeadBolt** (`src-tauri/src/browser.rs`): listens on the local channel and makes every decision. Site matching is in `vault-core`, so it can be tested and fuzzed on its own.
 
 ### Local channel
-There is no TCP port, since any website or local user could try to connect to one.
-- **Linux:** a Unix socket, mode 0600, in `$XDG_RUNTIME_DIR` (or the 0700 local data folder without one). The other side's user ID must be the same.
-- **Windows:** a named pipe that only this user may open, that refuses remote clients, and that must be the first of its name. The helper checks that the pipe belongs to the same user before it sends anything, in case another user created one with that name.
-- Messages are length-prefixed JSON of at most 64 KiB, checked before anything is allocated (Chrome allows 1 MB towards the browser and 64 MiB from it). Unknown messages and fields are refused. The first message names the protocol version, since the extension and the app update separately.
-- The Win32 calls go into `platform`, like the rest.
+Implemented in `crates/platform/src/channel.rs`; the requests are in `src-tauri/src/browser.rs`. There is no TCP port, since any website or local user could try to connect to one. Only the copy of DeadBolt that holds the instance lock listens.
+- **Linux:** a Unix socket, `channel.sock`, mode 0600, in the local data folder. It is next to the instance lock, not in `$XDG_RUNTIME_DIR`, so that it always belongs to the copy that holds the lock. The other side's user ID must be the same.
+- **Windows:** a named pipe that only this user may open, that refuses remote clients, and that must be the first of its name. The name contains the user's ID, since all users share the names. Whoever connects checks that the pipe belongs to the same user before sending anything, in case another user created one with that name.
+- Messages are length-prefixed JSON of at most 64 KiB, checked before anything is allocated (Chrome allows 1 MB towards the browser and 64 MiB from it). Unknown messages and fields are refused. The helper's first message (`hello`) names the protocol version, since the extension and the app update separately.
+- At most 16 connections at a time.
 
 ### Messages
 Requests from the extension. There is deliberately no way to list, search, reveal by ID alone or change anything.
@@ -294,7 +294,7 @@ Requests from the extension. There is deliberately no way to list, search, revea
 |---|---|
 | `hello` (protocol version, token) | connected, not connected, locked, or update needed |
 | `connect` (browser name to show) | a token, once the user agrees in DeadBolt |
-| `show` | brings DeadBolt's window up, to unlock it |
+| `show` | brings DeadBolt's window up, to unlock it. Also sent by a second copy, without `hello`, so its meaning must never change |
 | `match` (page address) | ID, title and username of the logins for that site |
 | `fill` (page address, ID, which fields the page has) | those fields only, after matching again |
 
@@ -328,9 +328,10 @@ The popup only shows text through `textContent`. Passwords are never put in exte
 A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval. A prototype confirmed this in Chrome 159 on Linux: with the popup closed, a fill still worked after a 50-second wait, also when the user had looked at another tab meanwhile. It was refused after the page was reloaded or went to another site. The open connection to the helper is what keeps the worker alive: without one, Chrome stopped it before the 50 seconds were over. So the connection must stay open while DeadBolt asks, and a question nobody answers expires after 45 seconds.
 
 ### Keep running in the tray
-- A setting, off by default: closing the window hides it instead of quitting. The first time, DeadBolt says so. The tray menu has Open, Lock and Quit.
+- Implemented in `src-tauri/src/tray.rs`. A setting, off by default: closing the window hides it instead of quitting. The first time, DeadBolt says so. The tray menu has Open, Lock and Quit.
+- On Linux the icon uses D-Bus directly (`linux-ksni`), because the usual library crashes the app on systems without it. The packaging tool still lists that library as a dependency of the `.deb`.
 - Locking works as before: after inactivity, with the session, and before sleep. Quitting clears the clipboard as now; closing to the tray leaves the usual timer running.
-- Some Linux desktops, GNOME among them, show no tray icons by default. Starting DeadBolt again must therefore bring up the running window instead of saying that it is already running. The second copy sends `show` over the local channel, which accepts nothing else while the browser setting is off.
+- Some Linux desktops, GNOME among them, show no tray icons by default. Starting DeadBolt again therefore brings up the running window. The second copy sends `show` over the local channel, which accepts nothing else while the browser setting is off. If the channel can't be set up, closing the window quits as usual, since it might not come back.
 - Starting with the computer is left for later.
 
 ### Installing the helper
@@ -356,7 +357,7 @@ Turning the setting on registers the helper for this user only; turning it off r
 ### Order of work
 1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
 2. ~~Matching in `vault-core`, with its fuzz target.~~ Done.
-3. The tray setting, the local channel and `show`.
+3. ~~The tray setting, the local channel and `show`.~~ Done.
 4. The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.
 5. Settings, connecting and approval.
 6. The extension, then the end-to-end tests.

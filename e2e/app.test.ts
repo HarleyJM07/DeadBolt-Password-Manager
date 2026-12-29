@@ -207,6 +207,22 @@ step("the unlock time can be changed", async () => {
   await app.see(/Unlock time changed|No change needed/);
 });
 
+step("closing the window can keep the app running, and starting it again brings it back", async () => {
+  assert.equal(await App.startAgain(profile), 0, "a second copy leaves");
+  await app.click("//label[contains(., 'Keep DeadBolt running in the tray')]/input");
+  await app.see("Saved");
+  const visible = () => app.execute("return document.visibilityState");
+  assert.equal(await visible(), "visible");
+  if (app.closeWindow()) {
+    await until("the window to hide", async () => (await visible()) === "hidden");
+  } else {
+    console.log("Can't close the window here, so that part is only tested in CI.");
+  }
+  assert.equal(await App.startAgain(profile), 0);
+  await until("the window to come back", async () => (await visible()) === "visible");
+  await app.see("Recovery key"); // still unlocked, where it was
+});
+
 step("a recovery key resets a forgotten password", async () => {
   await app.click("//div[span[normalize-space()='Recovery key']]//button[normalize-space()='Replace…']");
   const confirm = "//div[@role='group']//form//input[@type='password']";

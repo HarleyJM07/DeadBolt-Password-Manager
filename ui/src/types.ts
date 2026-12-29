@@ -161,6 +161,8 @@ export interface Settings {
   quickUnlockDays: number;
   /** Check for updates at startup, at most once a day. */
   checkForUpdates: boolean;
+  /** Closing the window hides it instead of quitting. */
+  keepRunning: boolean;
 }
 
 export type KeystoreKind = "windowsHello" | "secretService";

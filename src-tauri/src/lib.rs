@@ -1,6 +1,7 @@
 //! Tauri shell around `vault-core`. See SPEC.md §3: decrypted data stays in
 //! Rust, and the webview gets metadata plus explicitly revealed fields only.
 
+mod browser;
 mod clipboard;
 mod commands;
 mod dto;
@@ -15,8 +16,10 @@ mod private_file;
 mod quick_unlock;
 mod state;
 mod throttle;
+mod tray;
 mod updates;
 
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -33,19 +36,25 @@ const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// restarted, no logind).
 const WATCH_RETRY: Duration = Duration::from_secs(30);
 
-/// A second copy was started: hide its window, say so, and quit before it
-/// starts any background work.
-fn already_running(app: &tauri::AppHandle) {
+/// A second copy was started: hide its window, bring up the first one's, and
+/// quit before it starts any background work.
+fn already_running(app: &tauri::AppHandle, data_dir: PathBuf) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
-    let handle = app.clone();
-    app.dialog()
-        .message("DeadBolt is already running. Switch to its window to use it.")
-        .title("DeadBolt")
-        .kind(MessageDialogKind::Info)
-        .show(move |_| handle.exit(0));
+    let app = app.clone();
+    thread::spawn(move || {
+        if browser::show_running_copy(data_dir) {
+            return app.exit(0);
+        }
+        let handle = app.clone();
+        app.dialog()
+            .message("DeadBolt is already running. Switch to its window to use it.")
+            .title("DeadBolt")
+            .kind(MessageDialogKind::Info)
+            .show(move |_| handle.exit(0));
+    });
 }
 
 pub fn run() {
@@ -68,6 +77,9 @@ pub fn run() {
         .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(tray::on_window_event)
+        .on_menu_event(tray::on_menu)
+        .on_tray_icon_event(tray::on_click)
         .setup(|app| {
             let config_path = app
                 .path()
@@ -90,22 +102,26 @@ pub fn run() {
             ));
             app.manage(updates::Updates::default());
 
-            let lock_path = app
-                .path()
-                .app_local_data_dir()
-                .ok()
-                .map(|dir| dir.join("instance.lock"));
-            match lock_path.map(|p| instance::acquire(&p)) {
-                Some(Ok(Some(lock))) => {
-                    app.manage(lock);
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                match instance::acquire(&dir.join("instance.lock")) {
+                    Ok(Some(lock)) => {
+                        app.manage(lock);
+                        let handle = app.handle().clone();
+                        // Without it, a second copy says that DeadBolt is
+                        // already running instead.
+                        if let Ok(on) = browser::listen(dir, move || tray::show_window(&handle)) {
+                            app.manage(on);
+                        }
+                    }
+                    Ok(None) => {
+                        already_running(app.handle(), dir);
+                        return Ok(());
+                    }
+                    // Can't tell (odd filesystem): carry on.
+                    Err(_) => {}
                 }
-                Some(Ok(None)) => {
-                    already_running(app.handle());
-                    return Ok(());
-                }
-                // Can't tell (no data dir, odd filesystem): carry on.
-                None | Some(Err(_)) => {}
             }
+            tray::update(app.handle());
 
             tauri::async_runtime::spawn(updates::check_on_startup(app.handle().clone()));
 

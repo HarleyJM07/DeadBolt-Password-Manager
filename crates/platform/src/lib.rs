@@ -3,6 +3,7 @@
 //! [`watch`] reports when the user's session locks or the machine is about
 //! to sleep, so the app can lock the vault first.
 
+pub mod channel;
 mod handles;
 mod harden;
 pub mod keystore;
@@ -10,6 +11,8 @@ pub mod keystore;
 mod linux;
 mod locked;
 mod private_file;
+#[cfg(windows)]
+mod security;
 #[cfg(windows)]
 mod windows;
 

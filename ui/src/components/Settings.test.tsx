@@ -31,6 +31,18 @@ test("a changed setting is saved together with the others", async () => {
   expect(backend.args("update_settings")).toEqual([{ settings: { ...SETTINGS, autoLockMinutes: 15 } }]);
 });
 
+test("keeping DeadBolt running is off until chosen", async () => {
+  const { backend, user } = await open({
+    update_settings: ({ settings }: Record<string, unknown>) => settings,
+  });
+  const box = screen.getByRole<HTMLInputElement>("checkbox", { name: "Keep DeadBolt running in the tray" });
+  expect(box.checked).toBe(false);
+  await user.click(box);
+  await screen.findByText("Saved");
+  expect(box.checked).toBe(true);
+  expect(backend.args("update_settings")).toEqual([{ settings: { ...SETTINGS, keepRunning: true } }]);
+});
+
 test("changing the unlock time needs the right password and re-checks quick unlock", async () => {
   const { backend, user } = await open({
     set_unlock_cost: ({ password }: Record<string, unknown>) => {
