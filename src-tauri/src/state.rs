@@ -13,9 +13,11 @@ use vault_core::store::DEFAULT_BACKUP_COUNT;
 use vault_core::{UnlockedVault, unix_now};
 
 use crate::clipboard::SecretClipboard;
+use crate::connected::Browsers;
 use crate::error::{ApiError, ApiResult};
 use crate::files::ChosenFiles;
 use crate::history::History;
+use crate::questions::Questions;
 use crate::quick_unlock::{self, Records};
 use crate::throttle::PasswordThrottle;
 
@@ -100,6 +102,8 @@ pub struct AppState {
     pub clipboard: SecretClipboard,
     pub password_throttle: PasswordThrottle,
     pub files: ChosenFiles,
+    pub browsers: Browsers,
+    pub questions: Questions,
 }
 
 #[derive(Debug)]
@@ -137,7 +141,7 @@ pub enum UnlockMethod {
 /// Taken when an unlock starts, which can be many seconds before it is done.
 /// If the vault is locked in between, there is no session to drop yet, so
 /// [`AppState::set_session`] refuses the outdated ticket instead.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnlockTicket(u64);
 
 /// Everything needed to try quick unlock, gathered under the state lock.
@@ -154,6 +158,7 @@ impl AppState {
         config_path: Option<PathBuf>,
         quick_unlock_path: Option<PathBuf>,
         history_path: Option<PathBuf>,
+        browsers_path: Option<PathBuf>,
     ) -> Self {
         let config = config_path
             .as_deref()
@@ -177,6 +182,8 @@ impl AppState {
             clipboard: SecretClipboard::default(),
             password_throttle: PasswordThrottle::default(),
             files: ChosenFiles::default(),
+            browsers: Browsers::load(browsers_path),
+            questions: Questions::default(),
         }
     }
 
@@ -298,7 +305,13 @@ impl AppState {
         &self,
         f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
     ) -> ApiResult<T> {
+        self.touch();
         self.run(false, f)
+    }
+
+    /// Like [`Self::with_session`], but doesn't count as activity.
+    pub fn peek<T>(&self, f: impl FnOnce(&UnlockedVault) -> ApiResult<T>) -> ApiResult<T> {
+        self.run(false, |session| f(session))
     }
 
     /// Like [`Self::with_session`], but only right after a recovery-key
@@ -307,6 +320,7 @@ impl AppState {
         &self,
         f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
     ) -> ApiResult<T> {
+        self.touch();
         self.run(true, f)
     }
 
@@ -315,7 +329,6 @@ impl AppState {
         recovered: bool,
         f: impl FnOnce(&mut UnlockedVault) -> ApiResult<T>,
     ) -> ApiResult<T> {
-        self.touch();
         let mut inner = self.lock_inner();
         let Inner {
             session,
@@ -533,7 +546,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
         let session = UnlockedVault::create(dir.path().join("v.vault"), "pw", kdf, 0).unwrap();
-        let state = AppState::load(None, None, None);
+        let state = AppState::load(None, None, None, None);
         unlocked(&state, session, UnlockMethod::Password);
         state.lock_before_exit();
         assert!(!state.is_unlocked());
@@ -546,7 +559,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, None, None);
+        let state = AppState::load(None, None, None, None);
         let ticket = state.unlock_ticket();
         let session = UnlockedVault::create(&path, "pw", kdf, 0).unwrap();
         assert!(!state.lock(), "nothing to drop yet");
@@ -579,7 +592,7 @@ mod tests {
     fn auto_lock_respects_setting_and_session() {
         use vault_core::crypto::KdfParams;
 
-        let state = AppState::load(None, None, None);
+        let state = AppState::load(None, None, None, None);
         make_idle(&state);
         assert!(!state.lock_if_idle(), "nothing to lock without a session");
 
@@ -594,6 +607,7 @@ mod tests {
         assert!(!state.lock_if_idle(), "auto-lock off");
 
         state.update_config(|c| c.auto_lock_minutes = 5).unwrap();
+        state.peek(|_| Ok(())).unwrap(); // a browser's request isn't activity
         assert!(state.lock_if_idle());
         assert!(!state.is_unlocked());
         assert!(matches!(
@@ -618,7 +632,7 @@ mod tests {
         };
 
         // Run 1: unlock with the password, enrol, lock: quick unlock is ready.
-        let state = AppState::load(None, Some(records.clone()), None);
+        let state = AppState::load(None, Some(records.clone()), None, None);
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         let id = quick_unlock::vault_id(session.header());
         let wrap = session.quick_unlock_wrap(&[1u8; 32]).unwrap();
@@ -636,7 +650,7 @@ mod tests {
 
         // Run 2 (app restarted): the record is still there, but the master
         // password is needed first.
-        let state = AppState::load(None, Some(records.clone()), None);
+        let state = AppState::load(None, Some(records.clone()), None, None);
         state
             .update_config(|c| c.last_vault_path = Some(vault.clone()))
             .unwrap();
@@ -670,7 +684,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, Some(dir.path().join("qu.json")), None);
+        let state = AppState::load(None, Some(dir.path().join("qu.json")), None, None);
 
         let mut session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         let key = session.create_recovery_key().unwrap();
@@ -684,7 +698,7 @@ mod tests {
         state.lock();
 
         // App restarted, password forgotten: recover.
-        let state = AppState::load(None, Some(dir.path().join("qu.json")), None);
+        let state = AppState::load(None, Some(dir.path().join("qu.json")), None, None);
         state
             .update_config(|c| c.last_vault_path = Some(vault.clone()))
             .unwrap();
@@ -734,7 +748,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, None, None);
+        let state = AppState::load(None, None, None, None);
         assert!(matches!(
             state.stage_import(plan()),
             Err(ApiError::NoVault | ApiError::Locked)
@@ -765,7 +779,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("v.vault");
         let kdf = KdfParams::new(KdfParams::MIN_M_COST_KIB, KdfParams::MIN_T_COST, 1).unwrap();
-        let state = AppState::load(None, None, Some(dir.path().join("history.json")));
+        let state = AppState::load(None, None, Some(dir.path().join("history.json")), None);
         let session = UnlockedVault::create(&vault, "pw", kdf, 0).unwrap();
         unlocked(&state, session, UnlockMethod::Password);
         let old = fs::read(&vault).unwrap();

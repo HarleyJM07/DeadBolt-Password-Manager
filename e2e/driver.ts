@@ -86,7 +86,7 @@ export class Profile {
   addVault(): string {
     const vault = join(this.dir, "test.vault");
     copyFileSync(TEST_VAULT, vault);
-    this.configure({ lastVaultPath: vault, browserExtension: true });
+    this.configure({ lastVaultPath: vault });
     return vault;
   }
 
@@ -157,6 +157,42 @@ class Processes {
       else process.kill(-child.pid);
       await exited;
     }
+  }
+}
+
+/** The browser's side of a connection to the helper. */
+export class Helper {
+  private readonly child;
+  private readonly output: AsyncIterator<Buffer>;
+  private received = Buffer.alloc(0);
+
+  constructor(path: string, env: NodeJS.ProcessEnv) {
+    this.child = spawn(path, { env, stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT_MS });
+    this.output = this.child.stdout[Symbol.asyncIterator]();
+  }
+
+  async ask(request: object): Promise<Record<string, any>> {
+    const body = Buffer.from(JSON.stringify(request));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(body.length);
+    this.child.stdin.write(Buffer.concat([length, body]));
+    while (this.received.length < 4 || this.received.length < 4 + this.received.readUInt32LE()) {
+      const { value, done } = await this.output.next();
+      if (done) throw new Error("the helper ended without an answer");
+      this.received = Buffer.concat([this.received, value]);
+    }
+    const end = 4 + this.received.readUInt32LE();
+    const answer = JSON.parse(this.received.subarray(4, end).toString());
+    this.received = this.received.subarray(end);
+    return answer;
+  }
+
+  /** Disconnect, as when the browser is done. Its helper must end by itself. */
+  async close() {
+    if (this.child.exitCode !== null) return;
+    const exited = new Promise((done) => this.child.once("exit", done));
+    this.child.stdin.end();
+    await exited;
   }
 }
 
@@ -232,30 +268,22 @@ export class App {
   }
 
   /**
-   * Start the browser's helper from where the app registered it, send it
-   * `request` like a browser does, and return the answer.
+   * Start the browser's helper from where the app registered it, and talk to
+   * it like a browser does. Null if it isn't registered.
    */
-  static async askHelper(profile: Profile, request: object): Promise<unknown> {
-    const manifest = WINDOWS
-      ? /REG_SZ\s+(.+)/.exec(
-          execFileSync("reg", ["query", `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${APP_ID}`, "/ve"], { encoding: "utf8" }),
-        )![1].trim()
-      : join(profile.env.XDG_CONFIG_HOME!, `chromium/NativeMessagingHosts/${APP_ID}.json`);
+  static helper(profile: Profile): Helper | null {
+    let manifest = join(profile.env.XDG_CONFIG_HOME!, `chromium/NativeMessagingHosts/${APP_ID}.json`);
+    if (WINDOWS) {
+      const key = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${APP_ID}`;
+      const { status, stdout } = spawnSync("reg", ["query", key, "/ve"], { encoding: "utf8" });
+      if (status !== 0) return null;
+      manifest = /REG_SZ\s+(.+)/.exec(stdout)![1].trim();
+    }
+    if (!existsSync(manifest)) return null;
     const { path } = JSON.parse(readFileSync(manifest, "utf8")) as { path: string };
     // Chrome can start it through cmd.exe, which doesn't take these.
     if (path.startsWith("\\\\?\\")) throw new Error(`cmd.exe can't start ${path}`);
-    const helper = spawn(path, { env: profile.env, stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT_MS });
-    const body = Buffer.from(JSON.stringify(request));
-    const length = Buffer.alloc(4);
-    length.writeUInt32LE(body.length);
-    helper.stdin.write(Buffer.concat([length, body]));
-    let answer = Buffer.alloc(0);
-    for await (const chunk of helper.stdout) {
-      answer = Buffer.concat([answer, chunk as Buffer]);
-      // Closing its input ends it, as when the browser disconnects.
-      if (answer.length >= 4 && answer.length >= 4 + answer.readUInt32LE()) helper.stdin.end();
-    }
-    return JSON.parse(answer.subarray(4).toString());
+    return new Helper(path, profile.env);
   }
 
   /** Start the app once more, and return its exit code. */

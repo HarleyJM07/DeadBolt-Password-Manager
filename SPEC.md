@@ -293,13 +293,15 @@ Requests from the extension. Each is a JSON object with one member, such as `{"s
 
 | Request | Answer |
 |---|---|
-| `hello` (protocol version, token) | connected, not connected, locked, or update needed |
-| `connect` (browser name to show) | a token, once the user agrees in DeadBolt |
-| `show` | brings DeadBolt's window up, to unlock it. Also sent by a second copy, without `hello`, so its meaning must never change |
-| `match` (page address) | ID, title and username of the logins for that site |
-| `fill` (page address, ID, which fields the page has) | those fields only, after matching again |
+| `hello` (`version`, `token` or null), always first | `ready`, `notConnected`, `locked`, `turnedOff`, or `otherVersion` with DeadBolt's own. Must keep its shape |
+| `connect` (`browser`: the name to show) | `connected` with a `token`, once the user agrees in DeadBolt |
+| `show` | `done`: brings DeadBolt's window up, to unlock it. Also sent by a second copy, without `hello`, so its meaning must never change |
+| `match` (`page`: its address) | `logins`: ID, title and username of at most 40 for that site, and whether there are `more` |
+| `fill` (`page`, `login`: the ID, `username` and `password`: whether the page has that field) | `filled` with those fields only, after matching again |
 
-DeadBolt answers `match` and `fill` through `AppState::with_session`, so they also fail while a new master password has to be set after a recovery.
+Any of them can also get `turnedOff`, `notConnected` or `locked`; `match` and `fill` also `unsafePage`; `fill` also `noSuchLogin`. A question to the user can end in `denied`, `expired` or `busy` (only one is open at a time). Anything else gets `badRequest` and is disconnected. The helper answers `notRunning`.
+
+DeadBolt answers `match` and `fill` through `AppState::peek`, which is `with_session` without counting as activity, so they also fail while a new master password has to be set after a recovery.
 
 ### Which logins match a page
 Implemented in `crates/vault-core/src/site.rs`. Both addresses are parsed with the `url` crate, the way browsers do it. (`url_host` in `summary.rs` is lenient and only for display and search: it must not be used here.)
@@ -320,9 +322,11 @@ Implemented in `crates/vault-core/src/site.rs`. Both addresses are parsed with t
 The popup only shows text through `textContent`. Passwords are never put in extension storage, the popup or the clipboard, and are dropped after filling.
 
 ### Consent
+Implemented in `src-tauri/src/questions.rs` (asking), `src-tauri/src/connected.rs` (browsers and allowed logins) and `ui/src/components/BrowserQuestion.tsx`.
 - **Off by default.** "Browser extension" in Settings turns it on and asks for the master password, like quick unlock, because it opens a lasting way to the passwords.
-- **Connecting a browser:** the extension asks once, DeadBolt shows "Connect this browser?", and the extension gets a random 256-bit token. DeadBolt stores only its SHA-256. Settings lists connected browsers and can disconnect them.
-- **First use of each login:** DeadBolt asks "Fill *GitHub* on github.com?" the first time a login is requested since the app started. This is what stops another program from quietly collecting every password (see the threat model). It remembers only entry IDs, only in memory.
+- **Connecting a browser:** the extension asks once, DeadBolt shows "Connect this browser?", and the extension gets a random 256-bit token. DeadBolt stores only its SHA-256. It is in `browsers.json` in the local data folder. The vault must be open to connect. Settings lists connected browsers and can disconnect them; turning the setting off disconnects all.
+- **First use of each login:** DeadBolt asks "Fill *GitHub* on github.com?" the first time a login is requested since the app started. This is what stops another program from quietly collecting every password (see the threat model). It remembers only entry IDs, only in memory, and forgets them when a browser is disconnected.
+- **The question** brings DeadBolt's window up, and hides or minimizes it again afterwards if it was. It can appear while the user is clicking or typing elsewhere, so "Don't allow" has the focus and the other button only works after 0.8 seconds. The question goes away if the vault locks or the browser disconnects, and an answer only counts for the question it was given to.
 - **While locked**, nothing matches. The master password is only ever typed in DeadBolt.
 - Requests from the browser don't count as activity, so they can't keep the vault from locking.
 
@@ -359,7 +363,7 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
 2. ~~Matching in `vault-core`, with its fuzz target.~~ Done.
 3. ~~The tray setting, the local channel and `show`.~~ Done.
-4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Written, and tested on Linux; the Windows tests haven't run yet.
-5. Settings, connecting and approval.
+4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
+5. ~~Settings, connecting and approval.~~ Written, and tested on Linux; the Windows tests haven't run yet.
 6. The extension, then the end-to-end tests.
 7. The privacy policy, the store listing and the release.

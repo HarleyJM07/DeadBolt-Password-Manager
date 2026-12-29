@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApiError,
+  BrowserStatus,
   EntryInput,
   EntrySummary,
   EntryView,
@@ -14,6 +15,7 @@ import type {
   PassphraseOptions,
   PasswordOptions,
   ImportSummary,
+  OpenQuestion,
   QuickUnlockStatus,
   Settings,
   Status,
@@ -82,6 +84,15 @@ export const api = {
   enableQuickUnlock: (password: string) => invoke<void>("enable_quick_unlock", { password }),
   disableQuickUnlock: () => invoke<void>("disable_quick_unlock"),
   quickUnlock: () => invoke<void>("quick_unlock"),
+
+  browserStatus: () => invoke<BrowserStatus>("browser_status"),
+  enableBrowserExtension: (password: string) => invoke<void>("enable_browser_extension", { password }),
+  /** Also disconnects every browser. */
+  disableBrowserExtension: () => invoke<void>("disable_browser_extension"),
+  disconnectBrowser: (id: string) => invoke<void>("disconnect_browser", { id }),
+  browserQuestion: () => invoke<OpenQuestion | null>("browser_question"),
+  answerBrowserQuestion: (id: number, allow: boolean) =>
+    invoke<void>("answer_browser_question", { id, allow }),
 
   hasRecoveryKey: () => invoke<boolean>("has_recovery_key"),
   /** Returns the new key, to show once. Like the two below, needs the master password. */

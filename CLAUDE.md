@@ -42,7 +42,7 @@ UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.t
 
 Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening; the local channel to other programs of the user), `crates/browser-host` (the helper that Chrome starts; its binary is `src-tauri/src/bin/deadbolt-browser.rs`, so that Tauri packages it), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
-`src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
+`src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Requests from the browser extension don't use IPC: they arrive over the local channel in `browser.rs` and wait in `questions.rs` for the user. Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 
 `vault-core` is layered; each module only uses the ones above it:
 - `crypto`: keys, Argon2id/HKDF, AEAD, key wrapping.
@@ -60,7 +60,7 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 
 ## Security invariants
 
-- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust. The one other exception is a newly created recovery key, shown once.
+- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust. The other exceptions are a newly created recovery key, shown once, and `fill` in `src-tauri/src/browser.rs`, which hands one login to a connected browser after the user allowed it.
 - Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.

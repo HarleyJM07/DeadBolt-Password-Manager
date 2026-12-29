@@ -63,6 +63,9 @@ fn relay(
     let Ok(mut app) = open() else {
         return write_message(browser, NOT_RUNNING);
     };
+    // DeadBolt may have something to ask. The browser is in use, and this is
+    // its child, so Windows accepts this from here.
+    app.allow_to_front();
     loop {
         write_message(&mut app, &message)?;
         let answer = read_message(&mut app)?.ok_or(ErrorKind::UnexpectedEof)?;

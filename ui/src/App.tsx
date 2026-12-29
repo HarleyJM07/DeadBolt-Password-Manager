@@ -5,6 +5,7 @@ import { LOCKED_EVENT, type Status } from "./types";
 import Setup from "./components/Setup";
 import Unlock from "./components/Unlock";
 import Main from "./components/Main";
+import BrowserQuestion from "./components/BrowserQuestion";
 import { ForcedNewPassword, RecoveryOffer } from "./components/Recovery";
 
 /**
@@ -68,6 +69,18 @@ export default function App() {
     );
   }
   if (status.mustChangePassword) return <ForcedNewPassword onDone={refresh} />;
-  if (offerRecovery) return <RecoveryOffer onDone={() => setOfferRecovery(false)} />;
-  return <Main olderVersion={status.olderVersion} onLock={lock} onStatusChanged={refresh} />;
+  if (offerRecovery) {
+    return (
+      <>
+        <RecoveryOffer onDone={() => setOfferRecovery(false)} />
+        <BrowserQuestion />
+      </>
+    );
+  }
+  return (
+    <>
+      <Main olderVersion={status.olderVersion} onLock={lock} onStatusChanged={refresh} />
+      <BrowserQuestion />
+    </>
+  );
 }

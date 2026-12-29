@@ -35,6 +35,16 @@ impl Page {
         (https || is_this_computer(&host)).then_some(Self { host, port, https })
     }
 
+    /// The page's host, with its port if that is an unusual one, to show.
+    pub fn site(&self) -> String {
+        let usual = if self.https { 443 } else { 80 };
+        if self.port == usual {
+            self.host.to_string()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
     /// Whether a login saved for the address `saved` belongs to this page.
     pub fn matches(&self, saved: &str) -> bool {
         let saved = saved.trim();
@@ -141,6 +151,19 @@ fn login_if_for<'a>(entry: &'a Entry, page: &Page) -> Option<&'a Login> {
 mod tests {
     use super::*;
     use crate::model::{Card, EntryContent};
+
+    #[test]
+    fn a_site_is_shown_as_what_it_is() {
+        for (page, site) in [
+            ("https://Example.com/login", "example.com"),
+            ("https://example.com:8443", "example.com:8443"),
+            ("http://localhost:80", "localhost"),
+            ("http://[::1]:3000", "[::1]:3000"),
+            ("https://p\u{430}ypal.com", "xn--pypal-4ve.com"),
+        ] {
+            assert_eq!(Page::parse(page).unwrap().site(), site);
+        }
+    }
 
     fn matches(page: &str, saved: &str) -> bool {
         Page::parse(page).is_some_and(|p| p.matches(saved))

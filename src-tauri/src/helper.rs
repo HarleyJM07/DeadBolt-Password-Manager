@@ -29,6 +29,11 @@ const EXTENSION: Option<&str> = if cfg!(debug_assertions) {
     None
 };
 
+/// Whether there is an extension to turn on.
+pub fn available() -> bool {
+    EXTENSION.is_some()
+}
+
 /// What browsers read to find the helper.
 #[derive(Serialize)]
 struct HostManifest {

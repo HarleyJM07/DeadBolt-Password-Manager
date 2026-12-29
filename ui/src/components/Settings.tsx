@@ -11,6 +11,7 @@ import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
 import ExportBackup, { EarlierVersions } from "./Export";
 import Updates from "./Updates";
+import BrowserExtension from "./BrowserExtension";
 import { GroupRow, focusOnMount, useReturnFocus } from "./a11y";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
@@ -419,6 +420,7 @@ export default function Settings({
         onDays={(quickUnlockDays) => update({ quickUnlockDays })}
         onError={onError}
       />
+      <BrowserExtension onError={onError} />
       <GroupRow label="Import">
         <ImportFromBitwarden onImported={onImported} />
       </GroupRow>

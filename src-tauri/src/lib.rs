@@ -4,6 +4,7 @@
 mod browser;
 mod clipboard;
 mod commands;
+mod connected;
 mod dto;
 mod error;
 mod files;
@@ -14,6 +15,7 @@ mod key_memory;
 mod navigation;
 mod password;
 mod private_file;
+mod questions;
 mod quick_unlock;
 mod state;
 mod throttle;
@@ -96,10 +98,14 @@ pub fn run() {
             let history_path = quick_unlock_path
                 .as_ref()
                 .map(|p| p.with_file_name("history.json"));
+            let browsers_path = quick_unlock_path
+                .as_ref()
+                .map(|p| p.with_file_name("browsers.json"));
             app.manage(state::AppState::load(
                 config_path,
                 quick_unlock_path,
                 history_path,
+                browsers_path,
             ));
             app.manage(updates::Updates::default());
 
@@ -110,7 +116,7 @@ pub fn run() {
                         let handle = app.handle().clone();
                         // Without it, a second copy says that DeadBolt is
                         // already running instead.
-                        if let Ok(on) = browser::listen(dir, move || tray::show_window(&handle)) {
+                        if let Ok(on) = browser::listen(dir, handle) {
                             app.manage(on);
                         }
                     }
@@ -199,6 +205,12 @@ pub fn run() {
             commands::enable_quick_unlock,
             commands::disable_quick_unlock,
             commands::quick_unlock,
+            commands::browser_status,
+            commands::enable_browser_extension,
+            commands::disable_browser_extension,
+            commands::disconnect_browser,
+            commands::browser_question,
+            commands::answer_browser_question,
             commands::has_recovery_key,
             commands::create_recovery_key,
             commands::replace_recovery_key,

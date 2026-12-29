@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
 import { expect, test, vi } from "vitest";
 import Settings from "./Settings";
-import type { ImportSummary } from "../types";
+import { BROWSER_EVENT, type BrowserStatus, type ImportSummary } from "../types";
 import { MAIN_SCREEN, SETTINGS, apiError, mockBackend } from "../test/backend";
 
 async function open(handlers: Record<string, unknown> = {}) {
@@ -149,6 +150,45 @@ test("turning on quick unlock needs the master password", async () => {
   await user.click(box());
   await waitFor(() => expect(box()).toHaveProperty("checked", false));
   expect(backend.args("disable_quick_unlock")).toHaveLength(1);
+});
+
+test("the browser extension is turned on with the master password, and browsers can be disconnected", async () => {
+  let status: BrowserStatus = { available: true, enabled: false, browsers: [] };
+  const { backend, user } = await open({
+    browser_status: () => status,
+    enable_browser_extension: ({ password }: Record<string, unknown>) => {
+      if (password !== "right") throw apiError("wrongPassword");
+      status = { ...status, enabled: true };
+    },
+    disable_browser_extension: () => void (status = { ...status, enabled: false, browsers: [] }),
+    disconnect_browser: () => void (status = { ...status, browsers: [] }),
+  });
+  const box = () => screen.getByRole("checkbox", { name: "Fill logins in Chrome and Chromium" });
+  const password = () => screen.getByLabelText("Master password", { selector: "input" });
+  await user.click(box());
+  expect(backend.args("enable_browser_extension")).toHaveLength(0);
+  await user.type(password(), "wrong{Enter}");
+  await screen.findByText("Your master password is wrong.");
+  await user.clear(password());
+  await user.type(password(), "right{Enter}");
+  await screen.findByText(/No browser is connected yet/);
+
+  status = { ...status, browsers: [{ id: "b1", name: "Google Chrome", connectedAt: 1 }] };
+  await act(() => emit(BROWSER_EVENT));
+  await user.click(await screen.findByRole("button", { name: "Disconnect…" }));
+  expect(backend.args("disconnect_browser")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  await screen.findByText(/No browser is connected yet/);
+  expect(backend.args("disconnect_browser")).toEqual([{ id: "b1" }]);
+
+  await user.click(box());
+  await waitFor(() => expect(box()).toHaveProperty("checked", false));
+  expect(backend.args("disable_browser_extension")).toHaveLength(1);
+});
+
+test("without an extension to use, there is no setting for it", async () => {
+  await open();
+  expect(screen.queryByText("Browser extension")).toBeNull();
 });
 
 test("earlier versions are deleted only after asking", async () => {

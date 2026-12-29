@@ -84,5 +84,6 @@ export const MAIN_SCREEN = {
   list_folders: [],
   list_tags: [],
   report_activity: null,
+  browser_status: { available: false, enabled: false, browsers: [] },
   update_status: { currentVersion: "0.1.0", installMode: "inApp", lastCheck: 0, available: null },
 };

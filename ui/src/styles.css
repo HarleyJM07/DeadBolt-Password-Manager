@@ -727,3 +727,25 @@ textarea#recovery-key {
     white-space: normal;
   }
 }
+
+/* ---- browser extension ---- */
+.question {
+  width: min(30rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.question::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+.browsers {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.browsers .row {
+  flex-wrap: wrap;
+}
