@@ -153,7 +153,7 @@ test("turning on quick unlock needs the master password", async () => {
 });
 
 test("the browser extension is turned on with the master password, and browsers can be disconnected", async () => {
-  let status: BrowserStatus = { available: true, enabled: false, browsers: [] };
+  let status: BrowserStatus = { enabled: false, browsers: [] };
   const { backend, user } = await open({
     browser_status: () => status,
     enable_browser_extension: ({ password }: Record<string, unknown>) => {
@@ -184,11 +184,6 @@ test("the browser extension is turned on with the master password, and browsers 
   await user.click(box());
   await waitFor(() => expect(box()).toHaveProperty("checked", false));
   expect(backend.args("disable_browser_extension")).toHaveLength(1);
-});
-
-test("without an extension to use, there is no setting for it", async () => {
-  await open();
-  expect(screen.queryByText("Browser extension")).toBeNull();
 });
 
 test("earlier versions are deleted only after asking", async () => {

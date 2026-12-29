@@ -519,7 +519,6 @@ pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
 #[tauri::command]
 pub fn browser_status(state: State<'_, AppState>) -> BrowserStatus {
     BrowserStatus {
-        available: helper::available(),
         enabled: state.config().browser_extension,
         browsers: state.browsers.list(),
     }
@@ -529,11 +528,6 @@ pub fn browser_status(state: State<'_, AppState>) -> BrowserStatus {
 /// lasting way to the passwords.
 #[tauri::command]
 pub async fn enable_browser_extension(app: AppHandle, password: SecretString) -> ApiResult<()> {
-    if !helper::available() {
-        return Err(ApiError::Invalid(
-            "There is no browser extension yet.".into(),
-        ));
-    }
     with_password(&app, move |s| Ok(s.check_password(password.expose())?)).await?;
     set_browser_extension(&app, true).inspect_err(|_| {
         let _ = set_browser_extension(&app, false);

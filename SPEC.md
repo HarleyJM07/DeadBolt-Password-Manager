@@ -250,9 +250,9 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
 - Localization: English only for v1?
 
-## 12. Browser Extension (in development)
+## 12. Browser Extension
 
-Status: proposed on 2026-12-29 for 0.5.0. Only the parts marked as done under "Order of work" exist, and no release contains any of it. Statements about Chrome come from its documentation; what a prototype showed is marked as such.
+Status: built for 0.5.0. What is still open is under "Order of work". Statements about Chrome come from its documentation; what a prototype showed is marked as such.
 
 ### Scope
 A Chrome extension that fills a login from the open vault into the page the user is looking at, when they ask for it.
@@ -344,7 +344,7 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 - **Windows:** the MSI installs the helper next to the app. DeadBolt writes the host manifest to local app data and its path to `HKCU\Software\Google\Chrome\NativeMessagingHosts\io.github.harleyjm07.deadbolt`, and the same under `HKCU\Software\Chromium`.
 - **Linux:** the host manifest goes to `~/.config/google-chrome/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/`, if the browser has a folder there. Its path must be absolute.
 - **AppImage:** its contents are mounted somewhere new at every start, so DeadBolt copies the helper to its local data folder and refreshes the copy after an update.
-- The manifest allows only the published extension's ID. Until there is one, release builds don't register the helper at all. Debug builds allow the ID that belongs to `extension/dev-key.pub`; the private half of that key was thrown away, and unpacked extensions don't need it.
+- The manifest allows only the ID that the Chrome Web Store assigned (`edcafhaffeplgadmlajifmnlifmkaken`). Debug builds allow instead the ID that belongs to `extension/dev-key.pub`; the private half of that key was thrown away, and unpacked extensions don't need it.
 - An update must be able to replace the helper while Chrome is running, so nothing may keep it running. The extension disconnects as soon as it is done, and the helper then exits (the prototype's did at once). The channel also closes when DeadBolt ends to install an update, and the helper exits within half a second of that. The `msi-update` CI job installs an MSI in exactly that situation.
 
 ### Publishing
@@ -367,4 +367,4 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
 5. ~~Settings, connecting and approval.~~ Done.
 6. ~~The extension, then the end-to-end tests.~~ Done.
-7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). Still open: reserving the ID, putting it into `helper.rs`, and the release.
+7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). The ID is reserved and in `helper.rs`. Still open: trying real sites, the release, and submitting the extension.

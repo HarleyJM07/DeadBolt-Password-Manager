@@ -206,8 +206,6 @@ export const KEYSTORE_NAME: Record<KeystoreKind, string> = {
 };
 
 export interface BrowserStatus {
-  /** This build has an extension to work with. */
-  available: boolean;
   enabled: boolean;
   /** `connectedAt` is in Unix seconds. */
   browsers: { id: string; name: string; connectedAt: number }[];

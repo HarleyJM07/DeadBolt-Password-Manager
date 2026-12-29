@@ -58,7 +58,7 @@ What to enter in the [developer dashboard](https://chrome.google.com/webstore/de
 1. Register as a developer (one-time fee) with an account that has 2-step verification. Its email address can't be changed later.
 2. Make the zip: `npm run extension:build && python3 .github/scripts/release.py extension-zip .`
 3. **Add new item**, upload the zip, and **don't submit it**. This reserves the extension's ID.
-4. **Package → View public key.** The key and the item's ID are both public. The ID goes into `EXTENSION` in `src-tauri/src/helper.rs`. Until then, release builds of DeadBolt don't show the setting.
+4. **Package → View public key.** The key and the item's ID are both public. The ID goes into `EXTENSION` in `src-tauri/src/helper.rs`. (Done: `edcafhaffeplgadmlajifmnlifmkaken`.)
 5. Release DeadBolt 0.5.0.
 6. Upload the `chrome-extension.zip` from that release, after comparing it with `SHA256SUMS.txt`. Fill in the answers above and submit. With "publish automatically" off, there are 30 days to publish after the review.
 

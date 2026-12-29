@@ -473,8 +473,6 @@ impl From<&crate::state::AppConfig> for Settings {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserStatus {
-    /// This build has an extension to work with.
-    pub available: bool,
     pub enabled: bool,
     pub browsers: Vec<crate::connected::BrowserView>,
 }

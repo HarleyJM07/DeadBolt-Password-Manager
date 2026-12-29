@@ -34,7 +34,7 @@ export default function BrowserExtension({ onError }: { onError: (e: unknown) =>
     }
   };
 
-  if (!status?.available) return null;
+  if (!status) return null;
   return (
     <GroupRow label="Browser extension">
       <label className="checkbox">
@@ -59,7 +59,7 @@ export default function BrowserExtension({ onError }: { onError: (e: unknown) =>
         />
       )}
       <p className="hint muted" id="browser-hint">
-        Needs the DeadBolt extension in your browser. It can only ask for logins of the site you are on, and
+        Needs the DeadBolt extension from the Chrome Web Store in your browser. It can only ask for logins of the site you are on, and
         DeadBolt asks you the first time each one is used after it starts. Turning this off disconnects all
         browsers.
       </p>

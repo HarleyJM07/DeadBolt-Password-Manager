@@ -126,13 +126,13 @@ Quick unlock trades some protection for convenience; it is off by default.
 - **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN.
 - Neither the keystore secret nor `quick-unlock.json` is useful alone, and neither is ever part of the vault file or its backups.
 
-## Browser extension (in development)
+## Browser extension
 
-This section describes the design in `SPEC.md` §12. No released version contains it. It will be off by default; with it off, nothing here applies.
+Since version 0.5.0; the design is in `SPEC.md` §12. It is off by default; with it off, nothing here applies.
 
 **What it adds to protect:** a login leaves DeadBolt for the browser each time you fill it. From then on it is as safe as the browser and the page.
 
-**Who it will defend against**
+**Who it defends against**
 - **Websites.** A page can't contact DeadBolt or the extension, or cause a fill. A login is only offered for the exact site it is saved for, so a lookalike address gets nothing. DeadBolt checks the site, not just the extension, and only the page you were looking at when you clicked is filled.
 - **Embedded frames and changed pages.** Only the top document is filled, and not if it was replaced in the meantime.
 - **Other extensions.** Chrome only lets DeadBolt's own extension start the helper.

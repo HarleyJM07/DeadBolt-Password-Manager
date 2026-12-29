@@ -7,6 +7,7 @@ An offline password manager for Windows and Linux. Your logins, payment cards an
 - Copy without revealing: secrets go straight to the clipboard, which is cleared after 30 seconds.
 - Locks itself when idle, when you lock your screen, and before the computer sleeps.
 - Optional recovery key, quick unlock with Windows Hello or your Linux keyring, and encrypted backups.
+- Fills logins in Chrome and Chromium, if you turn that on, through an extension that only talks to DeadBolt on your computer (from version 0.5.0).
 - Imports Bitwarden exports (unencrypted JSON or CSV).
 
 ## Install

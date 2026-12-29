@@ -20,19 +20,14 @@ const HELPER: &str = if cfg!(windows) {
     "deadbolt-browser"
 };
 
-/// The only extension that browsers let start the helper. Debug builds take
-/// the one with the key in `extension/dev-key.pub`. Nothing is published
-/// yet, so release builds take none.
-const EXTENSION: Option<&str> = if cfg!(debug_assertions) {
-    Some("pikooapnlagpdlonlnijiimdnbamogpb")
+/// The only extension that browsers let start the helper: the one in the
+/// Chrome Web Store. Debug builds take the one with the key in
+/// `extension/dev-key.pub` instead.
+const EXTENSION: &str = if cfg!(debug_assertions) {
+    "pikooapnlagpdlonlnijiimdnbamogpb"
 } else {
-    None
+    "edcafhaffeplgadmlajifmnlifmkaken"
 };
-
-/// Whether there is an extension to turn on.
-pub fn available() -> bool {
-    EXTENSION.is_some()
-}
 
 /// What browsers read to find the helper.
 #[derive(Serialize)]
@@ -50,9 +45,9 @@ pub fn update(app: &AppHandle) -> io::Result<()> {
     let path = app.path();
     let data_dir = path.app_local_data_dir().map_err(io::Error::other)?;
     let on = app.state::<AppState>().config().browser_extension;
-    let (true, Some(extension)) = (on, EXTENSION) else {
+    if !on {
         return unregister(&path.config_dir().map_err(io::Error::other)?, &data_dir);
-    };
+    }
     // Inside an AppImage too, unlike `tauri::process::current_binary`.
     let app_path = tauri::utils::platform::current_exe()?;
     // On Windows that is a `\\?\` path. Chrome can start the helper through
@@ -70,7 +65,7 @@ pub fn update(app: &AppHandle) -> io::Result<()> {
         description: "Lets the DeadBolt extension reach DeadBolt",
         path: helper,
         r#type: "stdio",
-        allowed_origins: [format!("chrome-extension://{extension}/")],
+        allowed_origins: [format!("chrome-extension://{EXTENSION}/")],
     };
     register(
         &manifest,
