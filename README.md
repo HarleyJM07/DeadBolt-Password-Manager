@@ -7,6 +7,7 @@ An offline password manager for Windows and Linux. Your logins, payment cards an
 - Copy without revealing: secrets go straight to the clipboard, which is cleared after 30 seconds.
 - Locks itself when idle, when you lock your screen, and before the computer sleeps.
 - Optional recovery key, quick unlock with Windows Hello or your Linux keyring, and encrypted backups.
+- Fills logins in Chrome and Chromium, if you turn that on, through an extension that only talks to DeadBolt on your computer (from version 0.5.0).
 - Imports Bitwarden exports (unencrypted JSON or CSV).
 
 ## Install
@@ -40,7 +41,7 @@ Get-FileHash .\DeadBolt_<version>_x64_en-US.msi        # Windows: compare with t
 
 ## Security
 
-[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) explains what DeadBolt protects against and where its protection stops. The file format is documented in [`docs/FORMAT.md`](docs/FORMAT.md) and the design in [`SPEC.md`](SPEC.md).
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) explains what DeadBolt protects against and where its protection stops. The file format is documented in [`docs/FORMAT.md`](docs/FORMAT.md) and the design in [`SPEC.md`](SPEC.md). The [privacy policy](docs/PRIVACY.md) covers the app and its browser extension.
 
 **Reporting a vulnerability:** please don't open a public issue. Use GitHub's private reporting instead: the repository's **Security** tab → **Report a vulnerability**.
 

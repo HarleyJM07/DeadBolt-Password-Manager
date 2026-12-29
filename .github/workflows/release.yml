@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -89,6 +89,10 @@ jobs:
           mkdir out
           cp ${{ matrix.packages }} out/
           ls -l out
+      # Uploaded to the Chrome Web Store by hand: no job gets access to it.
+      - name: Browser extension
+        if: runner.os == 'Linux'
+        run: npm run extension:build && python3 .github/scripts/release.py extension-zip out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.os }}
@@ -161,4 +165,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "DeadBolt ${GITHUB_REF_NAME#v}" --notes-file dist/NOTES.md \
             dist/*.deb dist/*.AppImage dist/*.AppImage.sig dist/*.msi dist/*.msi.sig \
-            dist/latest.json dist/SHA256SUMS.txt
+            dist/*_chrome-extension.zip dist/latest.json dist/SHA256SUMS.txt

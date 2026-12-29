@@ -161,6 +161,8 @@ export interface Settings {
   quickUnlockDays: number;
   /** Check for updates at startup, at most once a day. */
   checkForUpdates: boolean;
+  /** Closing the window hides it instead of quitting. */
+  keepRunning: boolean;
 }
 
 export type KeystoreKind = "windowsHello" | "secretService";
@@ -202,6 +204,23 @@ export const KEYSTORE_NAME: Record<KeystoreKind, string> = {
   windowsHello: "Windows Hello",
   secretService: "the system keyring",
 };
+
+export interface BrowserStatus {
+  enabled: boolean;
+  /** `connectedAt` is in Unix seconds. */
+  browsers: { id: string; name: string; connectedAt: number }[];
+}
+
+/** What a browser's request asks the user. Mirrors Rust's OpenQuestion. */
+export interface OpenQuestion {
+  id: number;
+  question:
+    | { connect: { browser: string } }
+    | { fill: { title: string; username: string; site: string } };
+}
+
+/** Emitted when that question, or the list of connected browsers, changes. */
+export const BROWSER_EVENT = "browser-changed";
 
 /** Emitted by Rust when it locks the vault by itself (e.g. idle timeout). */
 export const LOCKED_EVENT = "vault-locked";

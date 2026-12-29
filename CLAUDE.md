@@ -11,7 +11,7 @@ cargo fmt --all --check                 # formatting (CI enforces)
 cargo clippy --workspace --all-targets  # lints; CI runs with -D warnings
 cargo test --workspace                  # all tests
 cargo test -p vault-core <test_name>    # single test in one crate
-cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden
+cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden, match_site
 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
@@ -19,6 +19,8 @@ npm test                                # UI component tests (Vitest, ui/src/**/
 npm run typecheck                       # UI and e2e types
 npx tauri build --debug --no-bundle && npm run e2e   # drive the real app (needs tauri-driver and WebKitWebDriver)
 npm run e2e:update:build && npm run e2e:update   # update a real AppImage from a local server (Linux; two release builds, so minutes; also needs fuse3)
+npm run extension:build -- --dev         # the browser extension in extension/dist, to load unpacked (without --dev: for the store)
+npm run e2e:extension                   # the extension in a real Chrome against the debug app (CHROME=path if it isn't in the usual place)
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
 
@@ -40,14 +42,15 @@ UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.t
 
 ## Architecture
 
-Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening; the local channel to other programs of the user), `crates/browser-host` (the helper that Chrome starts; its binary is `src-tauri/src/bin/deadbolt-browser.rs`, so that Tauri packages it), and `src-tauri` (IPC commands, app state, clipboard). `extension/` is the Chrome extension (plain TypeScript, compiled file by file, no runtime dependencies): `worker.ts` decides, `popup.ts` draws, `page.ts` holds the one function that runs in web pages, and `deadbolt.ts` mirrors the messages of `src-tauri/src/browser.rs` by hand. `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
-`src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
+`src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Requests from the browser extension don't use IPC: they arrive over the local channel in `browser.rs` and wait in `questions.rs` for the user. Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 
 `vault-core` is layered; each module only uses the ones above it:
 - `crypto`: keys, Argon2id/HKDF, AEAD, key wrapping.
 - `format`: file bytes ↔ header + encrypted payload (`docs/FORMAT.md`).
 - `secret` / `model`: `SecretString` and the decrypted `Vault` (entries, folders, tags, Trash, search). `EntrySummary` is the only entry type meant for the webview.
+- `site`: which logins belong to a browser page. Strict on purpose; never use the model's lenient `url_host` for this.
 - `generator`: random passwords and EFF-wordlist passphrases, with exact entropy. Use `random_below` (rejection sampling) for any new random choice, never `% n`.
 - `store`: atomic writes, rolling backups, outside-change detection via `Fingerprint`.
 - `session::UnlockedVault`: create/open/save/change password. This is the entry point for the app layer.
@@ -59,7 +62,7 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 
 ## Security invariants
 
-- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust. The one other exception is a newly created recovery key, shown once.
+- Decrypted secrets live only in Rust. IPC list/search responses carry metadata only; secret fields go to the webview only via an explicit reveal command, and copy-to-clipboard happens in Rust. The other exceptions are a newly created recovery key, shown once, and `fill` in `src-tauri/src/browser.rs`, which hands one login to a connected browser after the user allowed it.
 - Outbound DTOs (`EntryView`, `EntrySummary`) carry `has*` flags, never secret values. Inbound secret fields are `Option<SecretString>`: `None` keeps the stored value, so the UI can edit an entry without loading its secrets.
 - Secret values use `SecretString` / `SecretKey` (zeroized, redacted `Debug`, no `Display`). Never add a secret field to `EntrySummary`, and never search secret fields.
 - Model enums must stay externally tagged (serde default): internally tagged enums buffer fields through serde's `Content` and leave unwiped copies of secrets. Never log, panic with, or format secret values into errors.
@@ -69,4 +72,5 @@ Model methods take `now: u64` instead of reading the clock, so tests stay determ
 - Vault file writes are atomic (temp file + fsync + rename) with rolling backups.
 - Any change to the on-disk format requires a version bump, a migration, updated `docs/FORMAT.md`, and a new test vector. Never regenerate `crates/vault-core/tests/vectors/*.vault` to make a test pass.
 - `format::SealedVault::header()` is unauthenticated until `open()` succeeds; don't make trust decisions from it.
+- `docs/PRIVACY.md` and `docs/store/LISTING.md` promise what the extension and the app do with data. The Chrome Web Store holds us to them: update them with any change to what is read, stored or sent.
 - `docs/THREAT_MODEL.md` states what is and isn't protected; update it with any change that affects it, including new residual risks.

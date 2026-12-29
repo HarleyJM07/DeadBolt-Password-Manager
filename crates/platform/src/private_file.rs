@@ -36,19 +36,14 @@ mod windows {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
-    use std::ptr::null_mut;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SDDL_REVISION_1,
-    };
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
     use windows_sys::Win32::Security::{
-        DACL_SECURITY_INFORMATION, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SetKernelObjectSecurity,
     };
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW, WRITE_DAC};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use crate::security::{Descriptor, user_sid};
 
     /// `DRIVE_FIXED` from winbase.h.
     const DRIVE_FIXED: u32 = 3;
@@ -88,93 +83,28 @@ mod windows {
     /// Full access for this user, administrators and SYSTEM, and nothing
     /// inherited, in SDDL. Names the user rather than the file's owner,
     /// which is the administrators group if the app runs as administrator.
-    fn access_list() -> io::Result<Vec<u16>> {
-        let list = format!("D:P(A;;FA;;;{})(A;;FA;;;BA)(A;;FA;;;SY)\0", user_sid()?);
-        Ok(list.encode_utf16().collect())
+    fn access_list() -> io::Result<String> {
+        Ok(format!(
+            "D:P(A;;FA;;;{})(A;;FA;;;BA)(A;;FA;;;SY)",
+            user_sid()?
+        ))
     }
 
-    fn restrict(file: &File, sddl: &[u16]) -> io::Result<()> {
-        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: `sddl` is NUL-terminated and outlives the call;
-        // `descriptor` is a valid out-pointer; the size output is optional.
-        let converted = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                null_mut(),
-            )
-        };
-        if converted == 0 {
-            return Err(Error::last_os_error());
-        }
+    fn restrict(file: &File, sddl: &str) -> io::Result<()> {
+        let descriptor = Descriptor::parse(sddl)?;
         // SAFETY: `file` keeps its handle open during the call, and
-        // `descriptor` was just filled in.
+        // `descriptor` is a valid security descriptor.
         let set = unsafe {
             SetKernelObjectSecurity(
                 file.as_raw_handle(),
                 DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                descriptor,
+                descriptor.as_ptr(),
             )
         };
-        let result = if set == 0 {
-            Err(Error::last_os_error())
-        } else {
-            Ok(())
-        };
-        // SAFETY: allocated by the conversion above and not used again.
-        unsafe { LocalFree(descriptor) };
-        result
-    }
-
-    /// The user this process runs as, like `S-1-5-21-…-1001`.
-    fn user_sid() -> io::Result<String> {
-        let mut token: HANDLE = null_mut();
-        // SAFETY: the pseudo-handle is always valid; `token` is a valid
-        // out-pointer.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        if set == 0 {
             return Err(Error::last_os_error());
         }
-        // A TOKEN_USER and the SID it points to, at most 68 bytes. Of u64s,
-        // so that it is aligned for the pointer inside.
-        let mut buffer = [0u64; 32];
-        let mut length = 0;
-        // SAFETY: `token` was just opened for this; `buffer` is valid for
-        // the size passed with it, and `length` is a valid out-pointer.
-        let read = unsafe {
-            GetTokenInformation(
-                token,
-                TokenUser,
-                buffer.as_mut_ptr().cast(),
-                size_of_val(&buffer) as u32,
-                &mut length,
-            )
-        };
-        let result = if read == 0 {
-            Err(Error::last_os_error())
-        } else {
-            // SAFETY: the call filled `buffer` with a TOKEN_USER, for which
-            // it is large enough and aligned.
-            let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-            let mut text: *mut u16 = null_mut();
-            // SAFETY: the SID points into `buffer`; `text` is a valid
-            // out-pointer.
-            if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
-                Err(Error::last_os_error())
-            } else {
-                // SAFETY: on success `text` is NUL-terminated.
-                let len = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
-                // SAFETY: `len` units were just read from it.
-                let sid =
-                    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
-                // SAFETY: allocated by the conversion and not used again.
-                unsafe { LocalFree(text.cast()) };
-                Ok(sid)
-            }
-        };
-        // SAFETY: opened above, and closed only here.
-        unsafe { CloseHandle(token) };
-        result
+        Ok(())
     }
 }
 

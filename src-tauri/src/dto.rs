@@ -437,6 +437,8 @@ pub struct Settings {
     /// 1–90.
     pub quick_unlock_days: u64,
     pub check_for_updates: bool,
+    /// Closing the window hides it instead of quitting.
+    pub keep_running: bool,
 }
 
 impl Settings {
@@ -463,8 +465,16 @@ impl From<&crate::state::AppConfig> for Settings {
             auto_lock_minutes: c.auto_lock_minutes,
             quick_unlock_days: c.quick_unlock_days,
             check_for_updates: c.check_for_updates,
+            keep_running: c.keep_running,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStatus {
+    pub enabled: bool,
+    pub browsers: Vec<crate::connected::BrowserView>,
 }
 
 /// The open vault's Argon2 settings, for display.

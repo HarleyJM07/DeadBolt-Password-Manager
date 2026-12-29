@@ -11,6 +11,7 @@ import { ChangePassword, RecoveryKeyView } from "./Recovery";
 import ImportFromBitwarden from "./Import";
 import ExportBackup, { EarlierVersions } from "./Export";
 import Updates from "./Updates";
+import BrowserExtension from "./BrowserExtension";
 import { GroupRow, focusOnMount, useReturnFocus } from "./a11y";
 
 const AUTO_LOCK = [0, 1, 2, 5, 10, 15, 30, 60];
@@ -394,6 +395,22 @@ export default function Settings({
         </div>
       </div>
 
+      <GroupRow label="Closing the window">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            aria-describedby="keep-running-hint"
+            checked={settings.keepRunning}
+            onChange={(e) => update({ keepRunning: e.target.checked })}
+          />{" "}
+          Keep DeadBolt running in the tray
+        </label>
+        <p className="hint muted" id="keep-running-hint">
+          The vault stays unlocked until it locks as set above. If your desktop shows no tray icons, start
+          DeadBolt again to get the window back.
+        </p>
+      </GroupRow>
+
       <MasterPassword onChanged={() => setQuickUnlockKey((k) => k + 1)} />
       <UnlockTime onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
       <RecoveryKeySetting onChanged={() => setQuickUnlockKey((k) => k + 1)} onError={onError} />
@@ -403,6 +420,7 @@ export default function Settings({
         onDays={(quickUnlockDays) => update({ quickUnlockDays })}
         onError={onError}
       />
+      <BrowserExtension onError={onError} />
       <GroupRow label="Import">
         <ImportFromBitwarden onImported={onImported} />
       </GroupRow>

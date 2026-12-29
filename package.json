@@ -1,17 +1,19 @@
 {
   "name": "deadbolt",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "typecheck": "tsc && tsc -p e2e",
+    "typecheck": "tsc && tsc -p e2e && tsc -p extension",
     "test": "vitest run",
     "e2e": "node --test e2e/app.test.ts",
     "e2e:update:build": "node e2e/build-update.ts",
     "e2e:update": "node --test e2e/update.test.ts",
+    "extension:build": "node extension/build.ts",
+    "e2e:extension": "node extension/build.ts --dev && node --test e2e/extension.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -24,6 +26,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
+    "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "DeadBolt",
+  "description": "Fills logins from the DeadBolt password manager on this computer, when you ask for it.",
+  "minimum_chrome_version": "126",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_title": "Fill a login from DeadBolt", "default_popup": "popup.html" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+L" } }
+  },
+  "icons": { "32": "icon-32.png", "128": "icon-128.png" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+}

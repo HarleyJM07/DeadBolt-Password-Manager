@@ -1,0 +1,70 @@
+/* Colours as in ui/src/styles.css. */
+:root {
+  color-scheme: light dark;
+  --panel: light-dark(#ffffff, #1f2227);
+  --control-border: light-dark(#7f8793, #767e8a);
+  --text: light-dark(#1c2027, #e6e8eb);
+  --muted: light-dark(#59616c, #a3aab5);
+  --accent: light-dark(#2560c8, #7ba6f5);
+  --selected: light-dark(#dce7fb, #273a5c);
+  font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--panel);
+}
+body {
+  width: 19rem;
+  margin: 0;
+  padding: 0.9rem;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 1rem;
+  margin: 0 0 0.6rem;
+}
+p {
+  margin: 0 0 0.6rem;
+}
+main > :last-child {
+  margin-bottom: 0;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+button {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0.45rem 0.7rem;
+  background: none;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+li button {
+  width: 100%;
+}
+button:hover {
+  background: var(--selected);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button span {
+  display: block;
+}
+.title {
+  font-weight: 600;
+}
+.username {
+  color: var(--muted);
+  font-size: 0.85em;
+}

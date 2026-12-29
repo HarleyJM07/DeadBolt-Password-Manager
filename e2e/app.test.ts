@@ -93,6 +93,7 @@ step("a new login is listed, with its password masked until revealed", async () 
   await app.type(field("Title"), "Example Mail");
   await app.type(field("Username"), "someone@example.com");
   await app.type(field("Password"), SECRET);
+  await app.type(field("Websites").replace("//input", "//textarea"), "mail.example");
   await app.button("Save");
   await app.see("••••••••");
   await app.see("someone@example.com");
@@ -205,6 +206,87 @@ step("the unlock time can be changed", async () => {
   await app.button("Change unlock time");
   // Which one depends on how fast the machine is.
   await app.see(/Unlock time changed|No change needed/);
+});
+
+step("closing the window can keep the app running, and starting it again brings it back", async () => {
+  assert.equal(await App.startAgain(profile), 0, "a second copy leaves");
+  await app.click("//label[contains(., 'Keep DeadBolt running in the tray')]/input");
+  await app.see("Saved");
+  assert.ok(await app.windowVisible());
+  if (app.closeWindow()) {
+    await until("the window to hide", async () => !(await app.windowVisible()));
+  } else {
+    console.log("Can't close the window here, so that part is only tested in CI.");
+  }
+  assert.equal(await App.startAgain(profile), 0);
+  await until("the window to come back", () => app.windowVisible());
+  await app.see("Recovery key"); // still unlocked, where it was
+});
+
+step("a browser gets only what the user allows", async () => {
+  const PAGE = "https://mail.example/login";
+  const browser = () => App.helper(profile) ?? assert.fail("the helper isn't registered");
+  const setting = "//label[contains(., 'Fill logins in Chrome and Chromium')]/input";
+  const answer = (name: string) => app.click(`//dialog//button[normalize-space()=${JSON.stringify(name)} and not(@disabled)]`);
+
+  assert.equal(App.helper(profile), null, "nothing is registered until it is turned on");
+  await app.click(setting);
+  await app.type("//div[@role='group'][.//button[normalize-space()='Turn on']]//input[@type='password']", PASSWORD);
+  await app.button("Turn on");
+  await app.see("No browser is connected yet");
+
+  for (const request of [{ unlock: {} }, { list_entries: { query: null, trash: false } }, { show: { extra: 1 } }, { match: { page: PAGE } }]) {
+    const stranger = browser();
+    assert.deepEqual(await stranger.ask(request), { badRequest: {} });
+    await stranger.close();
+  }
+
+  const first = browser();
+  assert.deepEqual(await first.ask({ show: {} }), { done: {} });
+  assert.deepEqual(await first.ask({ hello: { version: 1, token: null } }), { notConnected: {} });
+  const connecting = first.ask({ connect: { browser: "Test Browser" } });
+  await app.see("Connect this browser?");
+  await answer("Connect");
+  const { token } = (await connecting).connected;
+  await app.see("Test Browser since");
+  await first.close();
+
+  const second = browser();
+  assert.deepEqual(await second.ask({ hello: { version: 1, token } }), { ready: {} });
+  assert.deepEqual(await second.ask({ match: { page: "https://mail.example.evil.example/" } }), { logins: { logins: [], more: false } });
+  const { logins } = (await second.ask({ match: { page: PAGE } })).logins;
+  assert.deepEqual(logins.map((l: { title: string }) => l.title), ["Example Mail"]);
+  const fill = { fill: { page: PAGE, login: logins[0].id, username: true, password: true } };
+  const refused = second.ask(fill);
+  await app.see("Fill “Example Mail” on mail.example?");
+  await answer("Don't allow");
+  assert.deepEqual(await refused, { denied: {} });
+  // Out of the way in the tray, it comes up to ask and then goes again.
+  const hidden = app.closeWindow();
+  if (hidden) await until("the window to hide", async () => !(await app.windowVisible()));
+  const allowed = second.ask(fill);
+  await until("the window to come up", () => app.windowVisible());
+  // Not through the driver: WebKit's can wait forever if a click hides the window.
+  const button = "document.querySelector('dialog button.primary')";
+  await until("the button to work", async () => (await app.execute(`return ${button}?.disabled === false`)) === true);
+  await app.execute(`setTimeout(() => ${button}.click(), 50)`);
+  const filled = { filled: { username: "someone@example.com", password: SECRET } };
+  assert.deepEqual(await allowed, filled);
+  if (hidden) {
+    await until("the window to hide again", async () => !(await app.windowVisible()));
+    assert.equal(await App.startAgain(profile), 0);
+    await until("the window to come back", () => app.windowVisible());
+  }
+  assert.deepEqual(await second.ask(fill), filled, "asked only once");
+  assert.ok(!(await app.source()).includes(SECRET), "the password doesn't pass through the page");
+
+  await app.button("Disconnect…");
+  await app.button("Disconnect");
+  await app.see("No browser is connected yet");
+  assert.deepEqual(await second.ask(fill), { notConnected: {} });
+  await second.close();
+  await app.click(setting);
+  await until("the helper to be unregistered", async () => App.helper(profile) === null);
 });
 
 step("a recovery key resets a forgotten password", async () => {

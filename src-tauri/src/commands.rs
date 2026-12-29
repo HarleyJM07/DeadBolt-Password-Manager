@@ -19,12 +19,14 @@ use zeroize::Zeroizing;
 
 use crate::LOCKED_EVENT;
 use crate::dto::{
-    EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus, Settings, Status,
-    UnlockCost, VaultState, keystore_kind_name,
+    BrowserStatus, EntryInput, EntryView, FieldRef, FolderView, GeneratedDto, QuickUnlockStatus,
+    Settings, Status, UnlockCost, VaultState, keystore_kind_name,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::files::{self, FilePurpose};
+use crate::helper;
 use crate::password;
+use crate::questions::OpenQuestion;
 use crate::quick_unlock;
 use crate::state::{AppState, UnlockMethod, UnlockTicket};
 use crate::updates;
@@ -402,14 +404,20 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn update_settings(state: State<'_, AppState>, settings: Settings) -> ApiResult<Settings> {
+pub fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> ApiResult<Settings> {
     settings.validate()?;
     let config = state.update_config(|c| {
         c.clipboard_clear_seconds = settings.clipboard_clear_seconds;
         c.auto_lock_minutes = settings.auto_lock_minutes;
         c.quick_unlock_days = settings.quick_unlock_days;
         c.check_for_updates = settings.check_for_updates;
+        c.keep_running = settings.keep_running;
     })?;
+    crate::tray::update(&app);
     Ok(Settings::from(&config))
 }
 
@@ -504,6 +512,58 @@ pub async fn quick_unlock(app: AppHandle) -> ApiResult<()> {
             Err(e)
         }
     }
+}
+
+// ---- browser extension (SPEC.md §12) ----------------------------------------------
+
+#[tauri::command]
+pub fn browser_status(state: State<'_, AppState>) -> BrowserStatus {
+    BrowserStatus {
+        enabled: state.config().browser_extension,
+        browsers: state.browsers.list(),
+    }
+}
+
+/// Let browsers reach DeadBolt. Needs the master password, since it opens a
+/// lasting way to the passwords.
+#[tauri::command]
+pub async fn enable_browser_extension(app: AppHandle, password: SecretString) -> ApiResult<()> {
+    with_password(&app, move |s| Ok(s.check_password(password.expose())?)).await?;
+    set_browser_extension(&app, true).inspect_err(|_| {
+        let _ = set_browser_extension(&app, false);
+    })
+}
+
+/// Also disconnects every browser.
+#[tauri::command]
+pub fn disable_browser_extension(app: AppHandle, state: State<'_, AppState>) -> ApiResult<()> {
+    // Each of them ends the access, so do both even if one fails.
+    let off = set_browser_extension(&app, false);
+    state.browsers.disconnect_all().and(off)
+}
+
+fn set_browser_extension(app: &AppHandle, on: bool) -> ApiResult<()> {
+    app.state::<AppState>()
+        .update_config(|c| c.browser_extension = on)?;
+    helper::update(app)
+        .map_err(|e| ApiError::Internal(format!("Couldn't update the browsers' settings: {e}")))
+}
+
+#[tauri::command]
+pub fn disconnect_browser(state: State<'_, AppState>, id: Uuid) -> ApiResult<()> {
+    state.browsers.disconnect(id)
+}
+
+/// What a browser's request asks the user at the moment, if anything.
+#[tauri::command]
+pub fn browser_question(state: State<'_, AppState>) -> Option<OpenQuestion> {
+    state.questions.open()
+}
+
+#[tauri::command]
+pub fn answer_browser_question(state: State<'_, AppState>, id: u64, allow: bool) {
+    state.touch();
+    state.questions.answer(id, allow);
 }
 
 // ---- master password & recovery key (SPEC.md §4, §5) -------------------------

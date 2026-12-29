@@ -5,7 +5,7 @@
 // Edge driver's launch settings in elevated processes, which is how GitHub's
 // runners work, so the app is started first and the driver attached to it.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const WINDOWS = process.platform === "win32";
 const APP_ID = "io.github.harleyjm07.deadbolt";
 const APP = resolve(import.meta.dirname, "../target/debug", WINDOWS ? "deadbolt.exe" : "deadbolt");
+const CLOSE_WINDOW = resolve(import.meta.dirname, "close-window.py");
 const PORT = 4544;
 /** Its password is TEST_VAULT_PASSWORD; it holds one login and has a recovery key. */
 const TEST_VAULT = resolve(import.meta.dirname, "../crates/vault-core/tests/vectors/v1_recovery.vault");
@@ -23,6 +24,25 @@ const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const TIMEOUT_MS = 30_000;
 /** Longer than the Edge driver's own 60 s limit, so its error gets through. */
 const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * Evaluate `expression` in PowerShell, with `$window` as the app's window.
+ * Found by its class, since the app also has windows that count as visible
+ * but show nothing, and Windows may take one of those for its main window.
+ */
+function onWindow(expression: string): boolean {
+  const script = `
+    $ErrorActionPreference = "Stop"
+    Add-Type -Namespace E2e -Name User32 -MemberDefinition '
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+      [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);'
+    $window = [E2e.User32]::FindWindowW("Tauri Window", "DeadBolt")
+    if ($window -eq [IntPtr]::Zero) { throw "DeadBolt has no window" }
+    ${expression}`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], { encoding: "utf8" }).trim() === "True";
+}
 
 /** Everything the app stores, kept away from the user's own data. */
 export class Profile {
@@ -46,13 +66,15 @@ export class Profile {
       this.config = join(this.env.XDG_CONFIG_HOME!, APP_ID);
       this.isolateRuntimeDir();
     }
+    // So that there is a browser to register the helper with.
+    if (!WINDOWS) mkdirSync(join(this.env.XDG_CONFIG_HOME!, "chromium"), { recursive: true });
     // No update check: the tests must not depend on the network.
     mkdirSync(this.config, { recursive: true });
     this.configure();
   }
 
   private configure(settings: object = {}) {
-    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false, ...settings }));
+    writeFileSync(join(this.config, "config.json"), JSON.stringify({ checkForUpdates: false, keepRunningExplained: true, ...settings }));
   }
 
   /**
@@ -138,11 +160,49 @@ class Processes {
   }
 }
 
+/** The browser's side of a connection to the helper. */
+export class Helper {
+  private readonly child;
+  private readonly output: AsyncIterator<Buffer>;
+  private received = Buffer.alloc(0);
+
+  constructor(path: string, env: NodeJS.ProcessEnv) {
+    this.child = spawn(path, { env, stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT_MS });
+    this.output = this.child.stdout[Symbol.asyncIterator]();
+  }
+
+  async ask(request: object): Promise<Record<string, any>> {
+    const body = Buffer.from(JSON.stringify(request));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(body.length);
+    this.child.stdin.write(Buffer.concat([length, body]));
+    while (this.received.length < 4 || this.received.length < 4 + this.received.readUInt32LE()) {
+      const { value, done } = await this.output.next();
+      if (done) throw new Error("the helper ended without an answer");
+      this.received = Buffer.concat([this.received, value]);
+    }
+    const end = 4 + this.received.readUInt32LE();
+    const answer = JSON.parse(this.received.subarray(4, end).toString());
+    this.received = this.received.subarray(end);
+    return answer;
+  }
+
+  /** Disconnect, as when the browser is done. Its helper must end by itself. */
+  async close() {
+    if (this.child.exitCode !== null) return;
+    const exited = new Promise((done) => this.child.once("exit", done));
+    this.child.stdin.end();
+    await exited;
+  }
+}
+
 export class App {
   private readonly processes: Processes;
   private readonly session: string;
+  private readonly profile: Profile;
 
-  private constructor(processes: Processes, session: string) {
+  private constructor(profile: Profile, processes: Processes, session: string) {
+    this.profile = profile;
     this.processes = processes;
     this.session = session;
   }
@@ -174,12 +234,62 @@ export class App {
     };
     try {
       const { sessionId } = (await Promise.race([processes.failed, startSession()])) as { sessionId: string };
-      return new App(processes, sessionId);
+      return new App(profile, processes, sessionId);
     } catch (e) {
       await processes.stop();
       annotate("The app didn't start", `${describe(e)}\n${profile.log()}`);
       throw e;
     }
+  }
+
+  /** Whether the window is shown, minimized or not. */
+  async windowVisible(): Promise<boolean> {
+    // WebView2 isn't told that its window is hidden, so the page can't say.
+    if (WINDOWS) return onWindow("[E2e.User32]::IsWindowVisible($window)");
+    return (await this.execute("return document.visibilityState")) === "visible";
+  }
+
+  /**
+   * Close the window the way its close button does. False if that can't be
+   * done here: on Linux it needs X11.
+   */
+  closeWindow(): boolean {
+    if (WINDOWS) {
+      const WM_CLOSE = 0x10;
+      if (!onWindow(`[E2e.User32]::PostMessageW($window, ${WM_CLOSE}, 0, 0)`)) throw new Error("closing the window failed");
+      return true;
+    }
+    const { env } = this.profile;
+    if (env.WAYLAND_DISPLAY) return false;
+    const { status, stderr } = spawnSync("python3", [CLOSE_WINDOW], { env, encoding: "utf8" });
+    if (status === 3) return false;
+    if (status !== 0) throw new Error(`closing the window failed: ${stderr}`);
+    return true;
+  }
+
+  /**
+   * Start the browser's helper from where the app registered it, and talk to
+   * it like a browser does. Null if it isn't registered.
+   */
+  static helper(profile: Profile): Helper | null {
+    let manifest = join(profile.env.XDG_CONFIG_HOME!, `chromium/NativeMessagingHosts/${APP_ID}.json`);
+    if (WINDOWS) {
+      const key = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${APP_ID}`;
+      const { status, stdout } = spawnSync("reg", ["query", key, "/ve"], { encoding: "utf8" });
+      if (status !== 0) return null;
+      manifest = /REG_SZ\s+(.+)/.exec(stdout)![1].trim();
+    }
+    if (!existsSync(manifest)) return null;
+    const { path } = JSON.parse(readFileSync(manifest, "utf8")) as { path: string };
+    // Chrome can start it through cmd.exe, which doesn't take these.
+    if (path.startsWith("\\\\?\\")) throw new Error(`cmd.exe can't start ${path}`);
+    return new Helper(path, profile.env);
+  }
+
+  /** Start the app once more, and return its exit code. */
+  static async startAgain(profile: Profile): Promise<number | null> {
+    const second = spawn(APP, { env: profile.env, stdio: "ignore", timeout: TIMEOUT_MS });
+    return new Promise((done, fail) => second.once("error", fail).once("exit", done));
   }
 
   async stop() {
