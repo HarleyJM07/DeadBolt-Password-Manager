@@ -49,27 +49,29 @@ export function onPage(values: Values | null, visit: string): PageReport {
   };
   const hints = (input: HTMLInputElement) => input.autocomplete.toLowerCase().split(/\s+/);
 
-  // In the order of the page, with what is in shadow roots, closed ones too.
-  // The browser's own, such as those of a video player, aren't returned.
-  const all: HTMLInputElement[] = [];
-  const search = (root: Document | ShadowRoot) => {
-    for (const element of root.querySelectorAll("*")) {
-      if (element instanceof HTMLInputElement) all.push(element);
-      const inner = element instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(element) : null;
-      if (inner) search(inner);
-    }
-  };
-  search(document);
-  const inputs = all.filter(usable);
+  // Not `element.children`, which is the field of that name if a form has one.
+  const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, "children")!.get!;
 
-  /** Its form, which can be outside the shadow root that it is in. */
-  const formOf = (input: HTMLInputElement) => {
-    let { form } = input;
-    for (let root = input.getRootNode(); !form && root instanceof ShadowRoot; root = root.host.getRootNode()) {
-      form = root.host.closest("form");
+  // Each field with its form, in the order that the user sees: with what is in
+  // shadow roots, closed ones too, and what is slotted into them in its slot.
+  // The browser's own, such as those of a video player, aren't returned.
+  const forms = new Map<HTMLInputElement, HTMLFormElement | null>();
+  const search = (element: Element, around: HTMLFormElement | null) => {
+    const inner = element instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(element) : null;
+    if (element instanceof HTMLFormElement) {
+      around = element;
+    } else if (inner) {
+      // Like a field, a component can name a form that it isn't inside of.
+      const named = (element.getRootNode() as Document | ShadowRoot).getElementById(element.getAttribute("form") ?? "");
+      if (named instanceof HTMLFormElement) around = named;
     }
-    return form;
+    if (element instanceof HTMLInputElement) forms.set(element, element.form ?? around);
+    const slotted = element instanceof HTMLSlotElement ? element.assignedElements() : [];
+    const children: Iterable<Element> = inner ? inner.children : slotted.length ? slotted : childrenOf.call(element);
+    for (const child of children) search(child, around);
   };
+  search(document.documentElement, null);
+  const inputs = [...forms.keys()].filter(usable);
 
   // With several password fields, it is a form to sign up or to change the
   // password. Then only one that says it is for the current password counts.
@@ -81,19 +83,26 @@ export function onPage(values: Values | null, visit: string): PageReport {
   const named = (i: HTMLInputElement) => hints(i).includes("username");
   let username: HTMLInputElement | undefined;
   if (password) {
-    const form = formOf(password);
-    const before = texts.filter((i) => inputs.indexOf(i) < inputs.indexOf(password) && formOf(i) === form);
+    const form = forms.get(password);
+    const before = texts.filter((i) => inputs.indexOf(i) < inputs.indexOf(password) && forms.get(i) === form);
     username = before.find(named) ?? before.at(-1);
   } else if (passwords.length === 0) {
     // Sites that ask for the username first. A field has to look like one,
     // since the page could just as well have a search box.
     const looks = (i: HTMLInputElement) =>
       hints(i).includes("email") || i.type === "email" || /user|login|e-?mail/i.test(`${i.name} ${i.id}`);
-    username = texts.find(named) ?? texts.find(looks);
+    // Several can, such as one for a newsletter. Then a name that is about
+    // logging in counts most, and components of the page count least.
+    const likely = texts.filter(looks);
+    username =
+      texts.find(named) ??
+      likely.find((i) => /user|login/i.test(`${i.name} ${i.id}`)) ??
+      likely.find((i) => i.getRootNode() === document) ??
+      likely[0];
   }
 
   const field = password ?? username;
-  const form = field && formOf(field);
+  const form = field && forms.get(field);
   // Not `form.action`, which is the field of that name if the form has one.
   const action = form && Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "action")!.get!.call(form);
   const target = action ? URL.parse(action) : null;

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { expect, test } from "vitest";
@@ -244,6 +244,36 @@ test("what is opened while an entry is still being trashed stays open", async ()
   await screen.findByText("Moved to trash");
   expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Typed meanwhile");
   expect(focused()).toBe(screen.getByLabelText("Title"));
+});
+
+test("an entry that is opened again while it is being deleted still closes", async () => {
+  for (const reopen of ["view", "edit"]) {
+    let saved = () => {};
+    const saving = new Promise<void>((done) => (saved = done));
+    const { user } = await showList(false, { trash_entry: () => saving });
+    await user.click(screen.getByRole("option", { name: /Mail/ }));
+    await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+    if (reopen === "view") await user.click(screen.getByRole("option", { name: /Mail/ }));
+    else await user.click(screen.getByRole("button", { name: "Edit" }));
+    saved();
+    await screen.findByText("Moved to trash");
+    expect(screen.getByText("Select an item")).toBeTruthy();
+    expect(focused()).toBe(screen.getByRole("region", { name: "All items" }));
+    cleanup();
+  }
+});
+
+test("going back while an entry is being trashed leaves the keyboard in the list", async () => {
+  let saved = () => {};
+  const saving = new Promise<void>((done) => (saved = done));
+  const { user } = await showList(false, { trash_entry: () => saving });
+  await user.click(screen.getByRole("option", { name: /Mail/ }));
+  await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+  await user.click(screen.getByRole("button", { name: /Back to list/ }));
+  expect(focused()).toBe(screen.getByRole("option", { name: /Mail/ }));
+  saved();
+  await screen.findByText("Moved to trash");
+  expect(focused()).toBe(screen.getByRole("region", { name: "All items" }));
 });
 
 test("Back returns to the item that was open", async () => {

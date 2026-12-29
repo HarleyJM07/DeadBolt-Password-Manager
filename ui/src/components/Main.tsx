@@ -137,6 +137,17 @@ export default function Main({
     list.current?.focus();
   };
 
+  /**
+   * An entry is gone from the list. Saving that took a moment, so something
+   * else can be open by now, which stays open.
+   */
+  const leave = (id: string) => {
+    const open = paneNow.current;
+    if ((open.mode === "view" || open.mode === "edit") && open.id === id) closePane();
+    // Its item is about to disappear, and would take the keyboard with it.
+    else if (document.activeElement?.getAttribute("data-entry") === id) list.current?.focus();
+  };
+
   /** Back from the pane to the list, on the item that was open. */
   const back = () => {
     closePane();
@@ -350,8 +361,7 @@ export default function Main({
             onAction={(action, { closes = false, done = "" } = {}) =>
               run(async () => {
                 await action();
-                // Saving takes a moment. What was opened since stays open.
-                if (closes && paneNow.current === pane) closePane();
+                if (closes) leave(pane.id);
                 setAnnouncement(done);
               })
             }
