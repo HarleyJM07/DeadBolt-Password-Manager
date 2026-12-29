@@ -364,6 +364,6 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 2. ~~Matching in `vault-core`, with its fuzz target.~~ Done.
 3. ~~The tray setting, the local channel and `show`.~~ Done.
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
-5. ~~Settings, connecting and approval.~~ Written, and tested on Linux; the Windows tests haven't run yet.
+5. ~~Settings, connecting and approval.~~ Done.
 6. The extension, then the end-to-end tests.
 7. The privacy policy, the store listing and the release.

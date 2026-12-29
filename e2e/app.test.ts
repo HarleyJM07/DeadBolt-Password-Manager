@@ -266,7 +266,10 @@ step("a browser gets only what the user allows", async () => {
   if (hidden) await until("the window to hide", async () => !(await app.windowVisible()));
   const allowed = second.ask(fill);
   await until("the window to come up", () => app.windowVisible());
-  await answer("Fill");
+  // Not through the driver: WebKit's can wait forever if a click hides the window.
+  const button = "document.querySelector('dialog button.primary')";
+  await until("the button to work", async () => (await app.execute(`return ${button}?.disabled === false`)) === true);
+  await app.execute(`setTimeout(() => ${button}.click(), 50)`);
   const filled = { filled: { username: "someone@example.com", password: SECRET } };
   assert.deepEqual(await allowed, filled);
   if (hidden) {

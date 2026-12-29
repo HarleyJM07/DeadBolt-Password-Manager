@@ -25,6 +25,11 @@ x.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, c_void_p]
 x.XSendEvent.argtypes = [c_void_p, c_ulong, c_int, c_long, c_void_p]
 x.XCloseDisplay.argtypes = [c_void_p]
 
+# Windows of other programs can go away while they are looked at, which by
+# default ends this program. The calls then return nothing instead.
+on_error = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p)(lambda display, event: 0)
+x.XSetErrorHandler(on_error)
+
 display = x.XOpenDisplay(None)
 if not display:
     sys.exit(3)
