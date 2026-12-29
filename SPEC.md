@@ -350,7 +350,8 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 ### Publishing
 - The Chrome Web Store, from an account with 2-step verification, which it requires. It needs a single stated purpose, a privacy policy and a Limited Use statement, and all code in the package.
 - The extension ID is reserved by uploading a draft first; the public `key` in the manifest then gives test builds the same ID.
-- Uploading is done by hand from a CI-built zip whose hash is in the release. No CI job gets store credentials.
+- Uploading is done by hand from a CI-built zip whose hash is in the release. No CI job gets store credentials. The zip is reproducible: the same source gives the same file.
+- `docs/store/LISTING.md` has the answers for the store and the steps. The popup itself says what the extension handles before the user connects it, which the store requires besides the policy.
 - The app is released first, since the extension is useless without it.
 
 ### Tests
@@ -365,5 +366,5 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 3. ~~The tray setting, the local channel and `show`.~~ Done.
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
 5. ~~Settings, connecting and approval.~~ Done.
-6. ~~The extension, then the end-to-end tests.~~ Written, and tested on Linux; CI hasn't run them yet.
-7. The privacy policy, the store listing and the release.
+6. ~~The extension, then the end-to-end tests.~~ Done.
+7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). Still open: reserving the ID, putting it into `helper.rs`, and the release.

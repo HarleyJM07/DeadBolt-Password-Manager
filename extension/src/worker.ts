@@ -24,7 +24,13 @@ class Stop extends Error {
 function refusal(answer: Answer): Stop {
   if (answer.notRunning) return new Stop("DeadBolt isn't running. Start it, then try again.");
   if (answer.turnedOff) return new Stop("Turn on “Fill logins in Chrome and Chromium” in DeadBolt's settings first.");
-  if (answer.notConnected) return new Stop("This browser isn't connected to DeadBolt yet.", "connect");
+  if (answer.notConnected) {
+    // The store wants this said here, not only in the privacy policy.
+    return new Stop(
+      "This browser isn't connected to DeadBolt yet. Once it is, clicking this button tells DeadBolt, on this computer, which site you are on. The login you choose is then filled into the page. The extension sends nothing over the internet and doesn't keep your logins.",
+      "connect",
+    );
+  }
   if (answer.locked) return new Stop("DeadBolt is locked. Unlock it, then try again.", "show");
   if (answer.unsafePage) return new Stop("DeadBolt only fills secure (https) pages.");
   if (answer.noSuchLogin) return new Stop("That login isn't for this site any more.");

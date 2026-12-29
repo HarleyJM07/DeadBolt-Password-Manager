@@ -40,7 +40,7 @@ Get-FileHash .\DeadBolt_<version>_x64_en-US.msi        # Windows: compare with t
 
 ## Security
 
-[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) explains what DeadBolt protects against and where its protection stops. The file format is documented in [`docs/FORMAT.md`](docs/FORMAT.md) and the design in [`SPEC.md`](SPEC.md).
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) explains what DeadBolt protects against and where its protection stops. The file format is documented in [`docs/FORMAT.md`](docs/FORMAT.md) and the design in [`SPEC.md`](SPEC.md). The [privacy policy](docs/PRIVACY.md) covers the app and its browser extension.
 
 **Reporting a vulnerability:** please don't open a public issue. Use GitHub's private reporting instead: the repository's **Security** tab → **Report a vulnerability**.
 

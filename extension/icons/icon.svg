@@ -1,0 +1,8 @@
+<!-- The store wants 128x128 with the artwork in the middle 96x96. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="#2560c8"/>
+  <!-- A lock's cylinder, with the bolt sliding out of it. -->
+  <rect x="58" y="52" width="42" height="24" rx="5" fill="#bcd2fa"/>
+  <circle cx="52" cy="64" r="27" fill="#fff"/>
+  <path d="M52 51a8 8 0 0 0-4.5 14.600L45 78h14l-2.500-12.400A8 8 0 0 0 52 51z" fill="#2560c8"/>
+</svg>

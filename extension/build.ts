@@ -19,8 +19,7 @@ const tsc = join(ROOT, "node_modules/typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", HERE, "--noEmit", "false"], { stdio: "inherit" });
 
 for (const file of ["popup.html", "popup.css"]) copyFileSync(join(HERE, "src", file), join(OUT, file));
-copyFileSync(join(ROOT, "src-tauri/icons/32x32.png"), join(OUT, "icon-32.png"));
-copyFileSync(join(ROOT, "src-tauri/icons/128x128.png"), join(OUT, "icon-128.png"));
+for (const size of [32, 128]) copyFileSync(join(HERE, `icons/icon-${size}.png`), join(OUT, `icon-${size}.png`));
 
 const { version } = JSON.parse(read(join(ROOT, "package.json"))) as { version: string };
 const manifest = { ...JSON.parse(read(join(HERE, "manifest.json"))), version };

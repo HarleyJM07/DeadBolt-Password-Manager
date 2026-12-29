@@ -5,6 +5,7 @@
   check-version TAG          the tag (vX.Y.Z) matches every version in the repo
   build-config OUT           Tauri config overrides for release builds
   latest-json DIR TAG REPO   write DIR/latest.json for the updater
+  extension-zip DIR          pack extension/dist into DIR, for the Chrome Web Store
   checksums DIR              write DIR/SHA256SUMS.txt
 
 Standard library only, and Python 3.10+, since the Linux build runner is Ubuntu 22.04.
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,6 +142,23 @@ def latest_json(directory: str, tag: str, repo: str) -> None:
     print(f"wrote latest.json for {version}: {', '.join(platforms)}")
 
 
+def extension_zip(directory: str) -> None:
+    """The same files always give the same zip, so anyone can build it from
+    the tag and compare: fixed dates and order, and no compression."""
+    dist = ROOT / "extension" / "dist"
+    manifest = json.loads((dist / "manifest.json").read_text())
+    if "key" in manifest:
+        fail("this is a development build: run `npm run extension:build` first")
+    out = Path(directory) / f"DeadBolt_{manifest['version']}_chrome-extension.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for f in sorted(dist.iterdir()):
+            info = zipfile.ZipInfo(f.name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            z.writestr(info, f.read_bytes())
+    print(f"wrote {out}")
+
+
 def checksums(directory: str) -> None:
     d = Path(directory)
     lines = []
@@ -151,7 +170,7 @@ def checksums(directory: str) -> None:
 
 if __name__ == "__main__":
     commands = {"set-version": set_version, "check-version": check_version, "build-config": build_config,
-                "latest-json": latest_json, "checksums": checksums}
+                "latest-json": latest_json, "extension-zip": extension_zip, "checksums": checksums}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         fail(__doc__)
     commands[sys.argv[1]](*sys.argv[2:])

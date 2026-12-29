@@ -40,7 +40,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm run extension:build
+      - run: npm run extension:build && python3 .github/scripts/release.py extension-zip "$RUNNER_TEMP"
       - run: npm audit --audit-level=high
 
   clippy-test:
