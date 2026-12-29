@@ -32,7 +32,7 @@ function refusal(answer: Answer): Stop {
     );
   }
   if (answer.locked) return new Stop("DeadBolt is locked. Unlock it, then try again.", "show");
-  if (answer.unsafePage) return new Stop("DeadBolt only fills secure (https) pages.");
+  if (answer.unsafePage) return new Stop("DeadBolt only fills secure (https) pages, and none that their site keeps in a sandbox.");
   if (answer.noSuchLogin) return new Stop("That login isn't for this site any more.");
   if (answer.denied) return new Stop("You didn't allow it in DeadBolt.");
   if (answer.expired) return new Stop("DeadBolt got no answer from you. Try again.");

@@ -56,6 +56,8 @@ export function onPage(values: Values | null, visit: string): PageReport {
   // shadow roots, closed ones too, and what is slotted into them in its slot.
   // The browser's own, such as those of a video player, aren't returned.
   const forms = new Map<HTMLInputElement, HTMLFormElement | null>();
+  // Buttons that send their form to an address of their own.
+  const senders: { form: HTMLFormElement | null; to: string }[] = [];
   const search = (element: Element, around: HTMLFormElement | null) => {
     const inner = element instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(element) : null;
     if (element instanceof HTMLFormElement) {
@@ -66,6 +68,10 @@ export function onPage(values: Values | null, visit: string): PageReport {
       if (named instanceof HTMLFormElement) around = named;
     }
     if (element instanceof HTMLInputElement) forms.set(element, element.form ?? around);
+    if (element instanceof HTMLInputElement || element instanceof HTMLButtonElement) {
+      const sends = ["submit", "image"].includes(element.type) && element.hasAttribute("formaction");
+      if (sends) senders.push({ form: element.form ?? around, to: element.formAction });
+    }
     const slotted = element instanceof HTMLSlotElement ? element.assignedElements() : [];
     const children: Iterable<Element> = inner ? inner.children : slotted.length ? slotted : childrenOf.call(element);
     for (const child of children) search(child, around);
@@ -105,10 +111,16 @@ export function onPage(values: Values | null, visit: string): PageReport {
   const form = field && forms.get(field);
   // Not `form.action`, which is the field of that name if the form has one.
   const action = form && Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "action")!.get!.call(form);
-  const target = action ? URL.parse(action) : null;
-  const insecure = target?.protocol === "http:" && target.origin !== location.origin;
+  const targets = [action, ...senders.filter((s) => form && s.form === form).map((s) => s.to)];
+  const insecure = targets.some((address) => {
+    const target = address ? URL.parse(address) : null;
+    return target?.protocol === "http:" && target.origin !== location.origin;
+  });
 
-  const report = { origin: location.origin, username: !!username, password: !!password, insecure, visit: world.deadboltVisit ?? "" };
+  // Not `location.origin`: a sandboxed page has the address of its site, but the
+  // browser keeps it apart, since the site doesn't trust it. This is "null" then.
+  const { origin } = globalThis;
+  const report = { origin, username: !!username, password: !!password, insecure, visit: world.deadboltVisit ?? "" };
   if (!values || !same || insecure) return report;
 
   const fill = (input: HTMLInputElement | undefined, value: string | null) => {

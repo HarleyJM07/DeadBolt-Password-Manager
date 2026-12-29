@@ -37,6 +37,16 @@ const PAGES: Record<string, string> = {
     <input type=password name=pw autocomplete=new-password><input type=password name=again autocomplete=new-password></form>`,
   frame: `<iframe src="/login?framed"></iframe>`,
   "to-http": `<form action="http://example.com/login">${LOGIN}</form>`,
+  // The button's address counts, not the form's.
+  "button-to-http": `<form action="/submitted">${LOGIN}<button formaction="http://example.com/login">Go</button></form>`,
+  "image-to-http": `<form action="/submitted">${LOGIN}<input type=image alt=Go formaction="http://example.com/login"></form>`,
+  "outer-button-to-http": `<form id=f action="/submitted">${LOGIN}</form><button form=f formaction="http://example.com/login">Go</button>`,
+  "shadow-button-to-http": `<form action="/submitted">${LOGIN}${shadow(`<button formaction="http://example.com/login">Go</button>`)}</form>`,
+  // Neither of these sends the login.
+  "other-button-to-http": `<form>${LOGIN}<button type=button formaction="http://example.com/login">Show</button></form>
+    <form><button formaction="http://example.com/search">Search</button></form>`,
+  // Someone else's page, which the site serves with SANDBOX.
+  sandboxed: `<form>${LOGIN}</form>`,
   search: `<input type=search name=q><input name=q2>`,
   // Everything in one shadow root, inside another.
   shadow: shadow(shadow(`<form>${LOGIN}</form>`)),
@@ -52,6 +62,8 @@ const PAGES: Record<string, string> = {
   "shadow-named-to-http": `<form id=f action="http://example.com/login"></form>${shadow(LOGIN, "", "form=f")}`,
   "shadow-slot-to-http": shadow(`<form action="http://example.com/login"><slot></slot></form>`, LOGIN),
 };
+
+const SANDBOX = "sandbox allow-scripts allow-forms";
 
 let profile: Profile;
 let app: App;
@@ -71,7 +83,9 @@ const closed = (popup: Page) => until("the popup to close", async () => !(await 
 before(async () => {
   server = createServer((req, res) => {
     requests.push(req.url!);
-    const body = PAGES[new URL(req.url!, "http://localhost").pathname.slice(1)] ?? "nothing here";
+    const name = new URL(req.url!, "http://localhost").pathname.slice(1);
+    const body = PAGES[name] ?? "nothing here";
+    if (name === "sandboxed") res.setHeader("Content-Security-Policy", SANDBOX);
     // Records events, as a page made with a UI framework relies on them, and
     // shadow roots, to see what was filled in there.
     const script = `<script>
@@ -196,6 +210,7 @@ step("only the fields that a user can see and that ask for this login are filled
     "shadow-slot": { user: "someone", pw: SECRET },
     "shadow-newsletter": { mail: "someone" },
     "shadow-first-step": { login: "someone" },
+    "other-button-to-http": { user: "someone", pw: SECRET },
   })) {
     const form = await page(name);
     const popup = await chrome.popup(form);
@@ -213,6 +228,11 @@ step("other pages are refused", async () => {
     "shadow-to-http": "without encryption",
     "shadow-named-to-http": "without encryption",
     "shadow-slot-to-http": "without encryption",
+    "button-to-http": "without encryption",
+    "image-to-http": "without encryption",
+    "outer-button-to-http": "without encryption",
+    "shadow-button-to-http": "without encryption",
+    sandboxed: "keeps in a sandbox",
   })) {
     const form = await page(name);
     const popup = await chrome.popup(form);

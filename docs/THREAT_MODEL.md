@@ -57,7 +57,7 @@ Out of scope (DeadBolt can't defend against these; nothing running on the same a
 ## 2. Other users on the same computer
 
 **Protections**
-- On Linux the vault, its backups, `config.json`, `quick-unlock.json` and `history.json` are created readable only by you (0600, folders 0700). On Windows, the last three live under your profile, which other users can't read, and the vault, its backups and exports are readable only by you and administrators wherever they are on a local drive.
+- On Linux the vault, its backups, `config.json`, `quick-unlock.json`, `history.json`, `browsers.json` and `instance.lock` are readable only by you (0600, folders 0700). (Up to version 0.5.0, others could open the local data folder and `instance.lock` if your home folder let them in, and so keep DeadBolt from starting.) On Windows, all but the vault and its backups live under your profile, which other users can't read, and the vault, its backups and exports are readable only by you and administrators wherever they are on a local drive.
 - Other users can't read the app's memory, your clipboard, or your Secret Service (Linux) or Windows Hello keys.
 - In release builds on Linux the app process is marked non-dumpable: a crash writes no core file with decrypted secrets, and even processes running as *you* can't attach a debugger to it or read its memory through `/proc` (root still can).
 - On Windows, your other programs can't open DeadBolt's process to read or change its memory, or lift that restriction. This raises the bar rather than closing the door: administrators can get around it, and so can malware running as you, for example by tampering with DeadBolt before it starts.
@@ -134,7 +134,7 @@ Since version 0.5.0; the design is in `SPEC.md` §12. It is off by default; with
 
 **Who it defends against**
 - **Websites.** A page can't contact DeadBolt or the extension, or cause a fill. A login is only offered for the exact site it is saved for, so a lookalike address gets nothing. DeadBolt checks the site, not just the extension, and only the page you were looking at when you clicked is filled.
-- **Embedded frames and changed pages.** Only the top document is filled, and not if it was replaced in the meantime.
+- **Embedded frames, sandboxed and changed pages.** Only the top document is filled, not if it was replaced in the meantime, and not if its site keeps it in a sandbox, as sites do with other people's pages. (Version 0.5.0 filled sandboxed pages.)
 - **Other extensions.** Chrome only lets DeadBolt's own extension start the helper.
 - **Other users on the computer.** Only your own programs can reach the local channel.
 - **Hostile messages.** What arrives over the channel is limited to 64 KiB a message and parsed strictly. Fuzzing checks that no sequence of messages crashes DeadBolt or gets out more than you allowed.
