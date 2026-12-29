@@ -40,6 +40,8 @@ pub struct AppConfig {
     pub keep_running: bool,
     /// The user was told what that means when it first happened.
     pub keep_running_explained: bool,
+    /// The browser extension may reach DeadBolt.
+    pub browser_extension: bool,
 }
 
 impl Default for AppConfig {
@@ -54,6 +56,7 @@ impl Default for AppConfig {
             last_update_check: 0,
             keep_running: false,
             keep_running_explained: false,
+            browser_extension: false,
         }
     }
 }

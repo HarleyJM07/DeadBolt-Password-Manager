@@ -7,6 +7,7 @@ mod commands;
 mod dto;
 mod error;
 mod files;
+mod helper;
 mod history;
 mod instance;
 mod key_memory;
@@ -122,6 +123,8 @@ pub fn run() {
                 }
             }
             tray::update(app.handle());
+            // Without it, the extension says that it can't reach DeadBolt.
+            let _ = helper::update(app.handle());
 
             tauri::async_runtime::spawn(updates::check_on_startup(app.handle().clone()));
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vault-core", "crates/platform", "src-tauri"]
+members = ["crates/vault-core", "crates/platform", "crates/browser-host", "src-tauri"]
 exclude = ["fuzz"]
 
 [workspace.package]

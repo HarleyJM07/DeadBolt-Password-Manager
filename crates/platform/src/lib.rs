@@ -12,6 +12,8 @@ mod linux;
 mod locked;
 mod private_file;
 #[cfg(windows)]
+pub mod registry;
+#[cfg(windows)]
 mod security;
 #[cfg(windows)]
 mod windows;

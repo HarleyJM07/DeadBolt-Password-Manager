@@ -81,6 +81,11 @@ impl Connection {
         os::connect(dir, name).map(Self)
     }
 
+    /// Whether the other end has gone, without waiting.
+    pub fn is_closed(&self) -> bool {
+        os::is_closed(&self.0)
+    }
+
     /// Let the program at the other end bring its window to the front.
     /// Windows only allows that if the program the user is using agrees.
     pub fn allow_to_front(&self) {
@@ -148,6 +153,17 @@ mod os {
         same_user(UnixStream::connect(socket(dir))?)
     }
 
+    pub(super) fn is_closed(stream: &Stream) -> bool {
+        use rustix::io::Errno;
+        use rustix::net::{RecvFlags, recv};
+
+        let look = RecvFlags::PEEK | RecvFlags::DONTWAIT;
+        match recv(stream, &mut [0u8; 1], look) {
+            Ok((read, _)) => read == 0,
+            Err(e) => e != Errno::AGAIN && e != Errno::INTR,
+        }
+    }
+
     fn same_user(stream: UnixStream) -> io::Result<UnixStream> {
         let peer = rustix::net::sockopt::socket_peercred(&stream)?;
         if peer.uid != rustix::process::geteuid() {
@@ -179,7 +195,7 @@ mod os {
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-        WaitNamedPipeW,
+        PeekNamedPipe, WaitNamedPipeW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
@@ -323,6 +339,22 @@ mod os {
         text
     }
 
+    pub(super) fn is_closed(stream: &File) -> bool {
+        let mut waiting = 0;
+        // SAFETY: `stream` keeps its handle open during the call, `waiting`
+        // is a valid out-pointer, and the others may be null.
+        unsafe {
+            PeekNamedPipe(
+                stream.as_raw_handle(),
+                null_mut(),
+                0,
+                null_mut(),
+                &mut waiting,
+                null_mut(),
+            ) == 0
+        }
+    }
+
     pub(super) fn allow_to_front(stream: &File) {
         let mut process = 0;
         // SAFETY: `stream` keeps its handle open during the call, and
@@ -403,7 +435,9 @@ mod tests {
     fn a_program_that_leaves_at_once_does_not_stop_the_listener() {
         let (dir, name) = place("leaves");
         let mut listener = Listener::bind(&dir, &name).unwrap();
-        drop(Connection::open(&dir, &name).unwrap());
+        let leaving = Connection::open(&dir, &name).unwrap();
+        assert!(!leaving.is_closed());
+        drop(leaving);
         if let Ok(mut gone) = listener.accept() {
             assert!(read_message(&mut gone).unwrap().is_none());
         }
@@ -411,6 +445,9 @@ mod tests {
         write_message(&mut client, b"hi").unwrap();
         let mut connection = listener.accept().unwrap();
         assert_eq!(*read_message(&mut connection).unwrap().unwrap(), b"hi");
+        assert!(!client.is_closed());
+        drop(connection);
+        assert!(client.is_closed());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

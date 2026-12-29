@@ -47,6 +47,8 @@ export class Profile {
       this.config = join(this.env.XDG_CONFIG_HOME!, APP_ID);
       this.isolateRuntimeDir();
     }
+    // So that there is a browser to register the helper with.
+    if (!WINDOWS) mkdirSync(join(this.env.XDG_CONFIG_HOME!, "chromium"), { recursive: true });
     // No update check: the tests must not depend on the network.
     mkdirSync(this.config, { recursive: true });
     this.configure();
@@ -65,7 +67,7 @@ export class Profile {
   addVault(): string {
     const vault = join(this.dir, "test.vault");
     copyFileSync(TEST_VAULT, vault);
-    this.configure({ lastVaultPath: vault });
+    this.configure({ lastVaultPath: vault, browserExtension: true });
     return vault;
   }
 
@@ -200,6 +202,31 @@ export class App {
     if (status === 3) return false;
     if (status !== 0) throw new Error(`closing the window failed: ${stderr}`);
     return true;
+  }
+
+  /**
+   * Start the browser's helper from where the app registered it, send it
+   * `request` like a browser does, and return the answer.
+   */
+  static async askHelper(profile: Profile, request: object): Promise<unknown> {
+    const manifest = WINDOWS
+      ? /REG_SZ\s+(.+)/.exec(
+          execFileSync("reg", ["query", `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${APP_ID}`, "/ve"], { encoding: "utf8" }),
+        )![1].trim()
+      : join(profile.env.XDG_CONFIG_HOME!, `chromium/NativeMessagingHosts/${APP_ID}.json`);
+    const { path } = JSON.parse(readFileSync(manifest, "utf8")) as { path: string };
+    const helper = spawn(path, { env: profile.env, stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT_MS });
+    const body = Buffer.from(JSON.stringify(request));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(body.length);
+    helper.stdin.write(Buffer.concat([length, body]));
+    let answer = Buffer.alloc(0);
+    for await (const chunk of helper.stdout) {
+      answer = Buffer.concat([answer, chunk as Buffer]);
+      // Closing its input ends it, as when the browser disconnects.
+      if (answer.length >= 4 && answer.length >= 4 + answer.readUInt32LE()) helper.stdin.end();
+    }
+    return JSON.parse(answer.subarray(4).toString());
   }
 
   /** Start the app once more, and return its exit code. */

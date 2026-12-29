@@ -58,7 +58,8 @@ Update details:
 
 ### Proposed crate/workspace layout
 - `crates/vault-core`: crypto, the file format, the vault model and import/export. It has **no Tauri dependency**, so it can be unit-tested and fuzzed on its own.
-- `crates/platform`: OS integrations (lock and sleep events, keystore, locked memory, process hardening, private files). The only crate allowed `unsafe`, for Win32 FFI and locked memory. Clipboard handling lives in `src-tauri` (`arboard`).
+- `crates/platform`: OS integrations (lock and sleep events, keystore, locked memory, process hardening, private files, the local channel, the registry). The only crate allowed `unsafe`, for Win32 FFI and locked memory. Clipboard handling lives in `src-tauri` (`arboard`).
+- `crates/browser-host`: the helper between a browser and DeadBolt (§12).
 - `src-tauri`: the Tauri app, IPC commands, the app state machine and the updater.
 - `ui/`: the React + TypeScript frontend (Vite).
 
@@ -277,7 +278,7 @@ Edge reads Chrome's helper registration when it has none of its own, so it may w
 ```
 
 - **Extension** (`extension/`): Manifest V3, plain TypeScript without a UI framework or runtime dependencies, to keep it easy to review. Permissions: `activeTab`, `scripting`, `nativeMessaging`, `storage`. No host permissions and no content script on every page: it can only touch a tab after the user clicks its button or presses its shortcut there.
-- **Helper** (`crates/browser-host`, binary `deadbolt-browser`): started by Chrome through native messaging. It passes messages between Chrome and DeadBolt and wipes its buffers. It holds no keys, doesn't depend on `vault-core`, doesn't open the vault, and doesn't start DeadBolt.
+- **Helper** (`crates/browser-host`, binary `deadbolt-browser`, built and packaged with the app from `src-tauri/src/bin`): started by Chrome through native messaging. It passes messages between Chrome and DeadBolt and wipes its buffers. It holds no keys, doesn't depend on `vault-core`, doesn't open the vault, and doesn't start DeadBolt. It answers `notRunning` itself if DeadBolt isn't there, and exits when either side goes away.
 - **DeadBolt** (`src-tauri/src/browser.rs`): listens on the local channel and makes every decision. Site matching is in `vault-core`, so it can be tested and fuzzed on its own.
 
 ### Local channel
@@ -288,7 +289,7 @@ Implemented in `crates/platform/src/channel.rs`; the requests are in `src-tauri/
 - At most 16 connections at a time.
 
 ### Messages
-Requests from the extension. There is deliberately no way to list, search, reveal by ID alone or change anything.
+Requests from the extension. Each is a JSON object with one member, such as `{"show":{}}`, and so is each answer: Chrome's one-shot messages must be objects. There is deliberately no way to list, search, reveal by ID alone or change anything.
 
 | Request | Answer |
 |---|---|
@@ -335,12 +336,12 @@ A Chrome popup closes when DeadBolt's window takes the focus. The service worker
 - Starting with the computer is left for later.
 
 ### Installing the helper
-Turning the setting on registers the helper for this user only; turning it off removes the registration.
-- **Windows:** the MSI installs the helper next to the app. DeadBolt writes the host manifest to local app data and its path to `HKCU\Software\Google\Chrome\NativeMessagingHosts\io.github.harleyjm07.deadbolt`.
+Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the helper for this user only; turning it off removes the registration. Both are repeated at every start, since an update can change the helper or its place.
+- **Windows:** the MSI installs the helper next to the app. DeadBolt writes the host manifest to local app data and its path to `HKCU\Software\Google\Chrome\NativeMessagingHosts\io.github.harleyjm07.deadbolt`, and the same under `HKCU\Software\Chromium`.
 - **Linux:** the host manifest goes to `~/.config/google-chrome/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/`, if the browser has a folder there. Its path must be absolute.
 - **AppImage:** its contents are mounted somewhere new at every start, so DeadBolt copies the helper to its local data folder and refreshes the copy after an update.
-- The manifest allows only the published extension's ID. Development builds use their own ID and never go into a release.
-- An update must be able to replace the helper while Chrome is running, so nothing may keep it running. The extension disconnects as soon as it is done, and the helper then exits (the prototype's did at once). DeadBolt also closes the local channel before it installs an update, and the helper exits when that happens. Whether the MSI then replaces it cleanly has to be tested on Windows, in step 4.
+- The manifest allows only the published extension's ID. Until there is one, release builds don't register the helper at all. Debug builds allow the ID that belongs to `extension/dev-key.pub`; the private half of that key was thrown away, and unpacked extensions don't need it.
+- An update must be able to replace the helper while Chrome is running, so nothing may keep it running. The extension disconnects as soon as it is done, and the helper then exits (the prototype's did at once). The channel also closes when DeadBolt ends to install an update, and the helper exits within half a second of that. The `msi-update` CI job installs an MSI in exactly that situation.
 
 ### Publishing
 - The Chrome Web Store, from an account with 2-step verification, which it requires. It needs a single stated purpose, a privacy policy and a Limited Use statement, and all code in the package.
@@ -358,7 +359,7 @@ Turning the setting on registers the helper for this user only; turning it off r
 1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
 2. ~~Matching in `vault-core`, with its fuzz target.~~ Done.
 3. ~~The tray setting, the local channel and `show`.~~ Done.
-4. The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.
+4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Written, and tested on Linux; the Windows tests haven't run yet.
 5. Settings, connecting and approval.
 6. The extension, then the end-to-end tests.
 7. The privacy policy, the store listing and the release.

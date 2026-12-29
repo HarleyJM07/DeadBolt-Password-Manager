@@ -388,6 +388,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-host"
+version = "0.4.0"
+dependencies = [
+ "platform",
+ "zeroize",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -871,6 +879,7 @@ name = "deadbolt"
 version = "0.4.0"
 dependencies = [
  "arboard",
+ "browser-host",
  "platform",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 //! The local channel to other programs of this user (SPEC.md §12). For now
-//! it only takes [`Request::Show`], from a second copy of DeadBolt; the
-//! browser extension's helper will use it too.
+//! it only takes [`Request::Show`], from a second copy of DeadBolt or from
+//! the browser extension's helper.
 //!
 //! Any program the user runs can connect, so no request may be trusted
 //! because of where it comes from.
@@ -11,12 +11,9 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use browser_host::APP_ID;
 use platform::channel::{Connection, Listener, read_message, write_message};
 use serde::{Deserialize, Serialize};
-
-/// Never changes: the app and the helper may be of different versions.
-/// Only Windows uses it: elsewhere the channel is in the data folder.
-const CHANNEL: &str = "io.github.harleyjm07.deadbolt";
 
 /// More than a few browsers' worth. Each connection has a thread.
 const MAX_CONNECTIONS: usize = 16;
@@ -28,21 +25,22 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 const SHOW_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Externally tagged, like the model's enums: serde would otherwise copy
-/// the fields around, and requests will carry secrets.
+/// the fields around, and requests will carry secrets. All variants have braces,
+/// since Chrome only sends JSON objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     /// Bring DeadBolt's window up. An older or newer copy may send it, so it
     /// must keep its meaning.
-    Show,
+    Show {},
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum Answer {
-    Done,
+    Done {},
     /// Not a request this version knows. The connection is closed.
-    BadRequest,
+    BadRequest {},
 }
 
 /// Managed by the app while it listens, so while starting DeadBolt again
@@ -54,7 +52,7 @@ pub struct Listening;
 /// lock: it takes the channel over from any other. `show` brings the window
 /// up.
 pub fn listen(dir: PathBuf, show: impl Fn() + Send + Sync + 'static) -> io::Result<Listening> {
-    listen_as(dir, CHANNEL, show)
+    listen_as(dir, APP_ID, show)
 }
 
 fn listen_as(
@@ -85,14 +83,14 @@ fn listen_as(
 fn serve(mut connection: Connection, show: &dyn Fn()) -> io::Result<()> {
     while let Some(message) = read_message(&mut connection)? {
         let answer = match serde_json::from_slice(&message) {
-            Ok(Request::Show) => {
+            Ok(Request::Show {}) => {
                 show();
-                Answer::Done
+                Answer::Done {}
             }
-            Err(_) => Answer::BadRequest,
+            Err(_) => Answer::BadRequest {},
         };
         write_message(&mut connection, &serde_json::to_vec(&answer)?)?;
-        if answer == Answer::BadRequest {
+        if matches!(answer, Answer::BadRequest {}) {
             break;
         }
     }
@@ -102,20 +100,20 @@ fn serve(mut connection: Connection, show: &dyn Fn()) -> io::Result<()> {
 /// Ask the running copy to bring its window up. False if it didn't answer,
 /// for example because it is a version without the channel.
 pub fn show_running_copy(dir: PathBuf) -> bool {
-    show_running_copy_as(dir, CHANNEL)
+    show_running_copy_as(dir, APP_ID)
 }
 
 fn show_running_copy_as(dir: PathBuf, channel: &'static str) -> bool {
     let (done, answered) = mpsc::channel();
     // A hung copy never answers, and the channel has no timeouts.
     thread::spawn(move || done.send(request_show(&dir, channel)));
-    matches!(answered.recv_timeout(SHOW_TIMEOUT), Ok(Ok(Answer::Done)))
+    matches!(answered.recv_timeout(SHOW_TIMEOUT), Ok(Ok(Answer::Done {})))
 }
 
 fn request_show(dir: &std::path::Path, channel: &str) -> io::Result<Answer> {
     let mut connection = Connection::open(dir, channel)?;
     connection.allow_to_front();
-    write_message(&mut connection, &serde_json::to_vec(&Request::Show)?)?;
+    write_message(&mut connection, &serde_json::to_vec(&Request::Show {})?)?;
     let answer = read_message(&mut connection)?.ok_or(io::ErrorKind::UnexpectedEof)?;
     Ok(serde_json::from_slice(&answer)?)
 }
@@ -145,17 +143,18 @@ mod tests {
         for bad in [
             &b""[..],
             b"show",
-            b"\"Show\"",
-            b"\"unlock\"",
+            b"\"show\"",
+            b"{\"Show\":{}}",
+            b"{\"unlock\":{}}",
             b"{\"show\":{\"extra\":1}}",
-            b"[\"show\"]",
-            b"\"show\" \"show\"",
+            b"[{\"show\":{}}]",
+            b"{\"show\":{}} {\"show\":{}}",
             b"\xff",
         ] {
             let mut connection = Connection::open(&path, TEST_CHANNEL).unwrap();
             write_message(&mut connection, bad).unwrap();
             let answer = read_message(&mut connection).unwrap().unwrap();
-            assert_eq!(*answer, b"\"badRequest\"", "{bad:?}");
+            assert_eq!(*answer, b"{\"badRequest\":{}}", "{bad:?}");
             assert!(read_message(&mut connection).unwrap().is_none(), "closed");
         }
         assert_eq!(shown.load(Ordering::SeqCst), 1);

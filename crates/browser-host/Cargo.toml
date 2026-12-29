@@ -1,0 +1,15 @@
+[package]
+name = "browser-host"
+description = "The helper that Chrome starts to reach DeadBolt: passes messages on, and nothing else."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+platform = { path = "../platform" }
+zeroize = "1.9.2"
+
+[lints]
+workspace = true

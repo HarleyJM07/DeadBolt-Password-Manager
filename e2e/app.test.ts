@@ -223,6 +223,13 @@ step("closing the window can keep the app running, and starting it again brings 
   await app.see("Recovery key"); // still unlocked, where it was
 });
 
+step("the browser's helper reaches the app, which only takes known requests", async () => {
+  assert.deepEqual(await App.askHelper(profile, { show: {} }), { done: {} });
+  for (const request of [{ unlock: {} }, { list_entries: { query: null, trash: false } }, { show: { extra: 1 } }]) {
+    assert.deepEqual(await App.askHelper(profile, request), { badRequest: {} });
+  }
+});
+
 step("a recovery key resets a forgotten password", async () => {
   await app.click("//div[span[normalize-space()='Recovery key']]//button[normalize-space()='Replace…']");
   const confirm = "//div[@role='group']//form//input[@type='password']";

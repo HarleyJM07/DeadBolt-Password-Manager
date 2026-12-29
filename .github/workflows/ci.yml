@@ -153,6 +153,33 @@ jobs:
       - run: npm run e2e:update:build
       - run: xvfb-run --auto-servernum npm run e2e:update
 
+  # Install a new MSI while the browser's helper is in use. Debug builds: the
+  # release ones don't accept any extension until it is published.
+  msi-update:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: npm ci
+      - run: npx tauri build --debug --ci --bundles msi
+      - run: |
+          '{"version":"99.0.0"}' | Set-Content "$env:RUNNER_TEMP/new.json"
+          npx tauri build --debug --ci --bundles msi --config "$env:RUNNER_TEMP/new.json"
+      - run: |
+          $msi = "target/debug/bundle/msi"
+          $new = Get-ChildItem $msi -Filter "*_99.0.0_*.msi"
+          $old = Get-ChildItem $msi -Filter "*.msi" | Where-Object Name -ne $new.Name
+          .github/scripts/test-msi-update.ps1 -Old $old.FullName -New $new.FullName -NewVersion 99.0.0
+
   # Unsigned packages, to catch bundling problems before a release does
   # and to have something to try between releases.
   bundle:
