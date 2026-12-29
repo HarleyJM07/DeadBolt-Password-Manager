@@ -356,7 +356,7 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 
 ### Tests
 - Unit tests and a fuzz target for matching: lookalike and punycode names, user names and backslashes in addresses, ports, IP addresses, trailing dots.
-- Fuzzing the channel's message parser. Tests that a wrong token, another user, an oversized message and an outdated version are refused.
+- A fuzz target for the channel (`browser_messages`): any bytes go through the real framing, parser and decisions, with a vault open behind them. The rules it checks are in `src-tauri/src/browser/fuzzing.rs`, such as that no password comes out unless the user allowed that login on its own site. Its seeds also run with the normal tests. Tests that a wrong token, another user, an oversized message and an outdated version are refused.
 - Tests that `match` and `fill` give nothing while locked, for a trashed entry, or for an ID from another site.
 - End to end in Chrome with the unpacked extension (`e2e/extension.test.ts`), against local pages: a normal login, a two-step login, a page that navigates away while the user is choosing, hidden and extra password fields, an embedded frame, and a form that submits to `http`.
 
@@ -367,4 +367,4 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
 5. ~~Settings, connecting and approval.~~ Done.
 6. ~~The extension, then the end-to-end tests.~~ Done.
-7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). The ID is reserved and in `helper.rs`. Still open: trying real sites, the release, and submitting the extension.
+7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). The ID is reserved and in `helper.rs`. 0.5.0 is released, and the extension is submitted. Still open: its review, and then a link to it in the README.

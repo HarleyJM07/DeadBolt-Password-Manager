@@ -1,0 +1,4 @@
+{"hello":{"version":1,"token":"<token>"}}
+{"match":{"page":"https://shop.example"}}
+{"fill":{"page":"https://www.shop.example/login","login":"<shop>","username":true,"password":true}}
+{"fill":{"page":"https://www.shop.example/login","login":"<shop>","username":true,"password":true}}

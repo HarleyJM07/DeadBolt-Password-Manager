@@ -1,0 +1,2 @@
+{"hello":{"version":1,"token":"<token>"}}
+{"fill":{"page":"https://www.shop.example/login","login":"<bank>","username":true,"password":true}}

@@ -1,0 +1,5 @@
+{"hello":{"version":1,"token":null}}
+{"connect":{"browser":"Google Chrome"}}
+{"match":{"page":"https://shop.example"}}
+{"fill":{"page":"https://www.shop.example/login","login":"<shop>","username":true,"password":true}}
+{"fill":{"page":"https://bank.example","login":"<bank>","username":false,"password":true}}

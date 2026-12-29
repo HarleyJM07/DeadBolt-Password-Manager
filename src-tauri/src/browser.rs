@@ -7,7 +7,7 @@
 //! setting to be on and the token of a connected browser, and the first use
 //! of each login needs the user.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
@@ -131,7 +131,7 @@ struct LoginName {
 }
 
 /// The app around the channel.
-trait Host: Send + Sync + 'static {
+trait Host: Send + Sync {
     fn state(&self) -> &AppState;
     /// Bring the window up.
     fn show(&self);
@@ -204,7 +204,7 @@ pub fn listen(dir: PathBuf, app: AppHandle) -> io::Result<Listening> {
     listen_as(dir, APP_ID, AppHost { app, before })
 }
 
-fn listen_as(dir: PathBuf, channel: &str, host: impl Host) -> io::Result<Listening> {
+fn listen_as(dir: PathBuf, channel: &str, host: impl Host + 'static) -> io::Result<Listening> {
     let mut listener = Listener::bind(&dir, channel)?;
     // Each connection holds a clone, so this also counts them.
     let host = Arc::new(host);
@@ -236,14 +236,25 @@ enum Caller {
     Browser(Uuid),
 }
 
-fn serve(mut connection: Connection, host: &dyn Host) -> io::Result<()> {
+/// The other end of a connection.
+trait Peer: Read + Write {
+    fn is_gone(&self) -> bool;
+}
+
+impl Peer for Connection {
+    fn is_gone(&self) -> bool {
+        self.is_closed()
+    }
+}
+
+fn serve(mut connection: impl Peer, host: &dyn Host) -> io::Result<()> {
     let mut caller = Caller::Unknown;
     while let Some(message) = read_message(&mut connection)? {
         let request = serde_json::from_slice(&message);
         drop(message);
         let before = caller;
         let answer = match request {
-            Ok(request) => answer(request, &mut caller, host, &|| connection.is_closed()),
+            Ok(request) => answer(request, &mut caller, host, &|| connection.is_gone()),
             Err(_) => Answer::BadRequest {},
         };
         if let Err(e) = send(&mut connection, &answer) {
@@ -263,7 +274,7 @@ fn serve(mut connection: Connection, host: &dyn Host) -> io::Result<()> {
     Ok(())
 }
 
-fn send(connection: &mut Connection, answer: &Answer) -> io::Result<()> {
+fn send(connection: &mut impl Write, answer: &Answer) -> io::Result<()> {
     // Room for all of it from the start: growing would leave copies behind.
     let mut message = Zeroizing::new(Vec::with_capacity(MAX_MESSAGE));
     serde_json::to_writer(&mut *message, answer)?;
@@ -469,6 +480,9 @@ fn request_show(dir: &std::path::Path, channel: &str) -> io::Result<Answer> {
     let answer = read_message(&mut connection)?.ok_or(io::ErrorKind::UnexpectedEof)?;
     Ok(serde_json::from_slice(&answer)?)
 }
+
+#[cfg(any(test, fuzzing))]
+pub mod fuzzing;
 
 #[cfg(test)]
 mod tests {
