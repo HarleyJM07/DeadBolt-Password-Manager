@@ -14,7 +14,7 @@ An open-source, offline-first desktop password manager for **Windows and Linux**
 
 ### Non-goals for v1
 - Cloud sync, a sync server, or multi-device support. The vault is a local file; users may sync it themselves at their own risk.
-- Browser extension or autofill, and global autotype.
+- Filling by itself on page load, and global autotype. (A browser extension that fills logins on request is designed in §12, not built yet.)
 - TOTP and secure-note entry types.
 - Password health reports, password history, and HIBP breach checks.
 - macOS, mobile, and sharing or multi-user vaults.
@@ -248,3 +248,115 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Flathub and winget packaging after v1.
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
 - Localization: English only for v1?
+
+## 12. Browser Extension (design, not built)
+
+Status: proposed on 2026-12-29 for 0.5.0. Nothing in this section exists yet. Statements about Chrome come from its documentation; those marked **(to prove)** need a prototype first.
+
+### Scope
+A Chrome extension that fills a login from the open vault into the page the user is looking at, when they ask for it.
+
+| In the first version | Not in the first version |
+|---|---|
+| Filling username and password | Saving or changing logins from the browser |
+| Chrome and Chromium on Windows and Linux | Cards, identities, custom fields |
+| "Keep running in the tray", optional | Filling on page load, or submitting the form |
+| | Logins inside embedded frames, and HTTP authentication dialogs |
+| | Firefox; browsers installed as Flatpak or Snap (their sandbox gets in the way) |
+
+Edge reads Chrome's helper registration when it has none of its own, so it may work without extra effort, but it isn't promised until tested. The vault format doesn't change, and the browser never writes to the vault. The updater stays the only network connection.
+
+### Parts
+
+```
+ Web page        Chrome extension          Helper                DeadBolt (running)
+ ────────        ────────────────          ──────                ──────────────────
+ login form ◀──  popup + service   ◀────▶  deadbolt-browser ◀──▶ checks, matching,
+           fill  worker           native   passes bytes  local   approval, vault
+                                  messaging              channel
+```
+
+- **Extension** (`extension/`): Manifest V3, plain TypeScript without a UI framework or runtime dependencies, to keep it easy to review. Permissions: `activeTab`, `scripting`, `nativeMessaging`, `storage`. No host permissions and no content script on every page: it can only touch a tab after the user clicks its button or presses its shortcut there.
+- **Helper** (`crates/browser-host`, binary `deadbolt-browser`): started by Chrome through native messaging. It passes messages between Chrome and DeadBolt and wipes its buffers. It holds no keys, doesn't depend on `vault-core`, doesn't open the vault, and doesn't start DeadBolt.
+- **DeadBolt** (`src-tauri/src/browser.rs`): listens on the local channel and makes every decision. Site matching is in `vault-core`, so it can be tested and fuzzed on its own.
+
+### Local channel
+There is no TCP port, since any website or local user could try to connect to one.
+- **Linux:** a Unix socket, mode 0600, in `$XDG_RUNTIME_DIR` (or the 0700 local data folder without one). The other side's user ID must be the same.
+- **Windows:** a named pipe that only this user may open, that refuses remote clients, and that must be the first of its name. The helper checks that the pipe belongs to the same user before it sends anything, in case another user created one with that name.
+- Messages are length-prefixed JSON of at most 64 KiB, checked before anything is allocated (Chrome allows 1 MB towards the browser and 64 MiB from it). Unknown messages and fields are refused. The first message names the protocol version, since the extension and the app update separately.
+- The Win32 calls go into `platform`, like the rest.
+
+### Messages
+Requests from the extension. There is deliberately no way to list, search, reveal by ID alone or change anything.
+
+| Request | Answer |
+|---|---|
+| `hello` (protocol version, token) | connected, not connected, locked, or update needed |
+| `connect` (browser name to show) | a token, once the user agrees in DeadBolt |
+| `show` | brings DeadBolt's window up, to unlock it |
+| `match` (page address) | ID, title and username of the logins for that site |
+| `fill` (page address, ID, which fields the page has) | those fields only, after matching again |
+
+DeadBolt answers `match` and `fill` through `AppState::with_session`, so they also fail while a new master password has to be set after a recovery.
+
+### Which logins match a page
+Both addresses are parsed with the `url` crate, the way browsers do it. (`url_host` in `summary.rs` is lenient and only for display and search: it must not be used here.)
+- The page must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`).
+- Host and port must be equal. An address in the vault without a scheme counts as `https`; one saved as `http` also matches the `https` page.
+- The only exception is a leading `www.`: `example.com` and `www.example.com` count as the same.
+- Other subdomains don't match: `login.example.com` needs its own address on the entry (entries can have several). Matching all of a domain's subdomains needs the public suffix list to be safe (`alice.github.io` and `bob.github.io` belong to different people), and is left for later. If nothing matches, the popup says which address to add.
+- Entries in the Trash never match.
+
+### Filling
+1. The user clicks the extension's button or presses its shortcut. Only that gives it access to the tab.
+2. A script in the extension's isolated world reports the page's address, its `documentId`, and whether the top document has visible username and password fields.
+3. The popup shows the matches; the user picks one, even if there is only one.
+4. DeadBolt matches again, asks for approval if needed, and returns only the fields the page has, so a page that first asks for a username gets no password.
+5. The values are put into that exact document (`documentIds`). If the page has changed since, Chrome refuses and nothing is filled. A form that would submit to an `http` address isn't filled either. The form is never submitted.
+
+The popup only shows text through `textContent`. Passwords are never put in extension storage, the popup or the clipboard, and are dropped after filling.
+
+### Consent
+- **Off by default.** "Browser extension" in Settings turns it on and asks for the master password, like quick unlock, because it opens a lasting way to the passwords.
+- **Connecting a browser:** the extension asks once, DeadBolt shows "Connect this browser?", and the extension gets a random 256-bit token. DeadBolt stores only its SHA-256. Settings lists connected browsers and can disconnect them.
+- **First use of each login:** DeadBolt asks "Fill *GitHub* on github.com?" the first time a login is requested since the app started. This is what stops another program from quietly collecting every password (see the threat model). It remembers only entry IDs, only in memory.
+- **While locked**, nothing matches. The master password is only ever typed in DeadBolt.
+- Requests from the browser don't count as activity, so they can't keep the vault from locking.
+
+A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval **(to prove:** that the worker and its access to the tab last long enough**)**. Otherwise the user clicks Fill again, which then needs no approval.
+
+### Keep running in the tray
+- A setting, off by default: closing the window hides it instead of quitting. The first time, DeadBolt says so. The tray menu has Open, Lock and Quit.
+- Locking works as before: after inactivity, with the session, and before sleep. Quitting clears the clipboard as now; closing to the tray leaves the usual timer running.
+- Some Linux desktops, GNOME among them, show no tray icons by default. Starting DeadBolt again must therefore bring up the running window instead of saying that it is already running. The second copy sends `show` over the local channel, which accepts nothing else while the browser setting is off.
+- Starting with the computer is left for later.
+
+### Installing the helper
+Turning the setting on registers the helper for this user only; turning it off removes the registration.
+- **Windows:** the MSI installs the helper next to the app. DeadBolt writes the host manifest to local app data and its path to `HKCU\Software\Google\Chrome\NativeMessagingHosts\io.github.harleyjm07.deadbolt`.
+- **Linux:** the host manifest goes to `~/.config/google-chrome/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/`, if the browser has a folder there. Its path must be absolute.
+- **AppImage:** its contents are mounted somewhere new at every start, so DeadBolt copies the helper to its local data folder and refreshes the copy after an update.
+- The manifest allows only the published extension's ID. Development builds use their own ID and never go into a release.
+- An update must be able to replace the helper while Chrome is running, so the extension disconnects when it is done **(to prove** with the MSI**)**.
+
+### Publishing
+- The Chrome Web Store, from an account with 2-step verification, which it requires. It needs a single stated purpose, a privacy policy and a Limited Use statement, and all code in the package.
+- The extension ID is reserved by uploading a draft first; the public `key` in the manifest then gives test builds the same ID.
+- Uploading is done by hand from a CI-built zip whose hash is in the release. No CI job gets store credentials.
+- The app is released first, since the extension is useless without it.
+
+### Tests
+- Unit tests and a fuzz target for matching: lookalike and punycode names, user names and backslashes in addresses, ports, IP addresses, trailing dots.
+- Fuzzing the channel's message parser. Tests that a wrong token, another user, an oversized message and an outdated version are refused.
+- Tests that `match` and `fill` give nothing while locked, for a trashed entry, or for an ID from another site.
+- End to end in Chromium with the unpacked extension, against local pages: a normal login, a two-step login, a page that navigates away while the user is choosing, hidden and extra password fields, an embedded frame, and a form that submits to `http`.
+
+### Order of work
+1. Prototype the two points marked **(to prove)**, and adjust this section.
+2. Matching in `vault-core`, with its fuzz target.
+3. The tray setting, the local channel and `show`.
+4. The helper and its installation on Windows, `.deb` and AppImage.
+5. Settings, connecting and approval.
+6. The extension, then the end-to-end tests.
+7. The privacy policy, the store listing and the release.

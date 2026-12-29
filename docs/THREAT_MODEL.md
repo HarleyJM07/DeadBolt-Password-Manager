@@ -1,6 +1,6 @@
 # DeadBolt threat model
 
-What DeadBolt protects, from whom, how, and where the protection stops. `SPEC.md` has the design; `docs/FORMAT.md` has the file format. This document describes v1 as built. Report security problems privately (see the README), not in public issues.
+What DeadBolt protects, from whom, how, and where the protection stops. `SPEC.md` has the design; `docs/FORMAT.md` has the file format. This document describes the app as built, except where a section says it is planned. Report security problems privately (see the README), not in public issues.
 
 ## What is protected
 
@@ -124,3 +124,22 @@ Quick unlock trades some protection for convenience; it is off by default.
 - **Linux**: the secret is stored in the Secret Service (GNOME Keyring / KWallet), which is protected by your login session, not by biometrics. Any program running as you can read that secret and, with `quick-unlock.json`, open the vault without the master password. The "password first after each start" rule is enforced by DeadBolt, not by cryptography, so it doesn't bind such a program. Don't enable quick unlock if you are worried about software running under your account.
 - **Windows**: the secret comes from a Windows Hello signature, which requires you to confirm with your face, fingerprint or PIN.
 - Neither the keystore secret nor `quick-unlock.json` is useful alone, and neither is ever part of the vault file or its backups.
+
+## Browser extension (planned, not built)
+
+This section describes the design in `SPEC.md` §12. No released version contains it. It will be off by default; with it off, nothing here applies.
+
+**What it adds to protect:** a login leaves DeadBolt for the browser each time you fill it. From then on it is as safe as the browser and the page.
+
+**Who it will defend against**
+- **Websites.** A page can't contact DeadBolt or the extension, or cause a fill. A login is only offered for the exact site it is saved for, so a lookalike address gets nothing. DeadBolt checks the site, not just the extension, and only the page you were looking at when you clicked is filled.
+- **Embedded frames and changed pages.** Only the top document is filled, and not if it was replaced in the meantime.
+- **Other extensions.** Chrome only lets DeadBolt's own extension start the helper.
+- **Other users on the computer.** Only your own programs can reach the local channel.
+
+**Residual risks**
+- **The page sees what is filled.** A legitimate site that was hacked, or runs a hostile script, can read the password as if you had typed it. So can another extension that you allowed to read that site.
+- **Programs running as you.** Any of them can start the helper and claim to be the extension, and the token that connects a browser is in Chrome's profile, where they can read it. They remain out of scope, but this gives them an easier way than before to passwords in an unlocked vault. DeadBolt therefore asks the first time each login is used, so a program can't quietly collect them all. It can still get a login you already approved since DeadBolt started, or trick you into approving one. Without approval, it can find out which sites you have logins for, with their titles and usernames, by asking about one site after another.
+- **A malicious update of the extension**, for example through a stolen store account. It would get every login you fill, and could ask about sites in the same way, but not read the master password. It is published from an account with 2-step verification, and Chrome asks you again if an update wants more access to your browsing.
+- **Copies in the browser's memory** can't be wiped.
+- **Keeping DeadBolt running in the tray** means the vault can stay unlocked after you close the window, until auto-lock.
