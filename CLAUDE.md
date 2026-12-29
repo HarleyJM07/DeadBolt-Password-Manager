@@ -19,6 +19,8 @@ npm test                                # UI component tests (Vitest, ui/src/**/
 npm run typecheck                       # UI and e2e types
 npx tauri build --debug --no-bundle && npm run e2e   # drive the real app (needs tauri-driver and WebKitWebDriver)
 npm run e2e:update:build && npm run e2e:update   # update a real AppImage from a local server (Linux; two release builds, so minutes; also needs fuse3)
+npm run extension:build -- --dev         # the browser extension in extension/dist, to load unpacked (without --dev: for the store)
+npm run e2e:extension                   # the extension in a real Chrome against the debug app (CHROME=path if it isn't in the usual place)
 npx tauri build --debug --no-bundle     # debug app binary with the frontend embedded
 npx tauri build                         # release .deb + AppImage (MSI on Windows); updater artifacts are off locally, CI signs them
 
@@ -40,7 +42,7 @@ UI component tests fake the Rust side with `mockBackend` (`ui/src/test/backend.t
 
 ## Architecture
 
-Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening; the local channel to other programs of the user), `crates/browser-host` (the helper that Chrome starts; its binary is `src-tauri/src/bin/deadbolt-browser.rs`, so that Tauri packages it), and `src-tauri` (IPC commands, app state, clipboard). `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
+Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage), `crates/platform` (OS lock/sleep notifications: logind over D-Bus on Linux, a hidden Win32 window on Windows; keystore; locked memory; process hardening; the local channel to other programs of the user), `crates/browser-host` (the helper that Chrome starts; its binary is `src-tauri/src/bin/deadbolt-browser.rs`, so that Tauri packages it), and `src-tauri` (IPC commands, app state, clipboard). `extension/` is the Chrome extension (plain TypeScript, compiled file by file, no runtime dependencies): `worker.ts` decides, `popup.ts` draws, `page.ts` holds the one function that runs in web pages, and `deadbolt.ts` mirrors the messages of `src-tauri/src/browser.rs` by hand. `ui/` is the React + TypeScript frontend; `package.json`, `vite.config.ts` and `tsconfig.json` sit at the repo root with Vite's root set to `ui/`.
 
 `src-tauri` layers: `commands.rs` (thin IPC handlers) → `state.rs` (`AppState`: config + optional `UnlockedVault`; `mutate()` edits then saves) → `dto.rs` (everything that crosses IPC). Requests from the browser extension don't use IPC: they arrive over the local channel in `browser.rs` and wait in `questions.rs` for the user. Adding a command means updating **three** places: `generate_handler!` in `lib.rs`, `COMMANDS` in `build.rs`, and `capabilities/default.json` (`allow-<command-with-hyphens>`). Then add the wrapper in `ui/src/api.ts` and types in `ui/src/types.ts`, which mirror `dto.rs` by hand.
 

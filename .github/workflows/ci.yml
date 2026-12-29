@@ -40,6 +40,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run extension:build
       - run: npm audit --audit-level=high
 
   clippy-test:
@@ -127,6 +128,11 @@ jobs:
         run: xvfb-run --auto-servernum npm run e2e
       - if: runner.os == 'Windows'
         run: npm run e2e
+      # With the Chrome that the runner has.
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run e2e:extension
+      - if: runner.os == 'Windows'
+        run: npm run e2e:extension
 
   # Update a real AppImage from a local server (e2e/update.test.ts). It signs
   # with a throwaway key, so it needs no secrets.

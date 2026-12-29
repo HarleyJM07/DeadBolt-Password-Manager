@@ -277,7 +277,7 @@ Edge reads Chrome's helper registration when it has none of its own, so it may w
                                   messaging              channel
 ```
 
-- **Extension** (`extension/`): Manifest V3, plain TypeScript without a UI framework or runtime dependencies, to keep it easy to review. Permissions: `activeTab`, `scripting`, `nativeMessaging`, `storage`. No host permissions and no content script on every page: it can only touch a tab after the user clicks its button or presses its shortcut there.
+- **Extension** (`extension/`): Manifest V3 (Chrome 126 or later), plain TypeScript without a UI framework or runtime dependencies, to keep it easy to review. Permissions: `activeTab`, `scripting`, `nativeMessaging`, `storage`. No host permissions and no content script on every page: it can only touch a tab after the user clicks its button or presses its shortcut there.
 - **Helper** (`crates/browser-host`, binary `deadbolt-browser`, built and packaged with the app from `src-tauri/src/bin`): started by Chrome through native messaging. It passes messages between Chrome and DeadBolt and wipes its buffers. It holds no keys, doesn't depend on `vault-core`, doesn't open the vault, and doesn't start DeadBolt. It answers `notRunning` itself if DeadBolt isn't there, and exits when either side goes away.
 - **DeadBolt** (`src-tauri/src/browser.rs`): listens on the local channel and makes every decision. Site matching is in `vault-core`, so it can be tested and fuzzed on its own.
 
@@ -314,12 +314,12 @@ Implemented in `crates/vault-core/src/site.rs`. Both addresses are parsed with t
 
 ### Filling
 1. The user clicks the extension's button or presses its shortcut. Only that gives it access to the tab.
-2. A script in the extension's isolated world reports the page's address, its `documentId`, and whether the top document has visible username and password fields.
+2. A script in the extension's isolated world (`extension/src/page.ts`) reports the page's origin, its `documentId`, and whether the top document has a visible username and password field. It also leaves a random mark in that world. With several password fields, only one marked as `current-password` counts: otherwise the form is for signing up or changing the password. Without a password field, a username field must be recognizable as one. Fields inside shadow roots aren't found yet.
 3. The popup shows the matches; the user picks one, even if there is only one.
 4. DeadBolt matches again, asks for approval if needed, and returns only the fields the page has, so a page that first asks for a username gets no password.
-5. The values are put into that exact document (`documentIds`). If the page has changed since, Chrome refuses and nothing is filled. A form that would submit to an `http` address isn't filled either. The form is never submitted.
+5. The values are put into that exact document. If the page has changed since, nothing is filled. `documentIds` alone doesn't ensure that: Chrome 159 refuses after a reload or on another site, but after a move within the same site it ran the script in the new page. The script therefore only fills where it finds the mark from step 2, which is gone with its document. A form that would submit to an `http` address isn't filled either. The form is never submitted.
 
-The popup only shows text through `textContent`. Passwords are never put in extension storage, the popup or the clipboard, and are dropped after filling.
+The popup only shows text through `textContent`. Passwords are never put in extension storage, the popup or the clipboard, and are dropped after filling. Storage only holds the token, and is closed to code in web pages (`setAccessLevel`). If something fails after the popup closed, a mark on the extension's button says so.
 
 ### Consent
 Implemented in `src-tauri/src/questions.rs` (asking), `src-tauri/src/connected.rs` (browsers and allowed logins) and `ui/src/components/BrowserQuestion.tsx`.
@@ -330,7 +330,7 @@ Implemented in `src-tauri/src/questions.rs` (asking), `src-tauri/src/connected.r
 - **While locked**, nothing matches. The master password is only ever typed in DeadBolt.
 - Requests from the browser don't count as activity, so they can't keep the vault from locking.
 
-A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval. A prototype confirmed this in Chrome 159 on Linux: with the popup closed, a fill still worked after a 50-second wait, also when the user had looked at another tab meanwhile. It was refused after the page was reloaded or went to another site. The open connection to the helper is what keeps the worker alive: without one, Chrome stopped it before the 50 seconds were over. So the connection must stay open while DeadBolt asks, and a question nobody answers expires after 45 seconds.
+A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval. A prototype confirmed this in Chrome 159 on Linux: with the popup closed, a fill still worked after a 50-second wait, also when the user had looked at another tab meanwhile. It was refused after the page was reloaded or went to another site. (Moving within the site was only tried later: see Filling.) The open connection to the helper is what keeps the worker alive: without one, Chrome stopped it before the 50 seconds were over. So the connection must stay open while DeadBolt asks, and a question nobody answers expires after 45 seconds.
 
 ### Keep running in the tray
 - Implemented in `src-tauri/src/tray.rs`. A setting, off by default: closing the window hides it instead of quitting. The first time, DeadBolt says so. The tray menu has Open, Lock and Quit.
@@ -357,7 +357,7 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 - Unit tests and a fuzz target for matching: lookalike and punycode names, user names and backslashes in addresses, ports, IP addresses, trailing dots.
 - Fuzzing the channel's message parser. Tests that a wrong token, another user, an oversized message and an outdated version are refused.
 - Tests that `match` and `fill` give nothing while locked, for a trashed entry, or for an ID from another site.
-- End to end in Chromium with the unpacked extension, against local pages: a normal login, a two-step login, a page that navigates away while the user is choosing, hidden and extra password fields, an embedded frame, and a form that submits to `http`.
+- End to end in Chrome with the unpacked extension (`e2e/extension.test.ts`), against local pages: a normal login, a two-step login, a page that navigates away while the user is choosing, hidden and extra password fields, an embedded frame, and a form that submits to `http`.
 
 ### Order of work
 1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
@@ -365,5 +365,5 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 3. ~~The tray setting, the local channel and `show`.~~ Done.
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
 5. ~~Settings, connecting and approval.~~ Done.
-6. The extension, then the end-to-end tests.
+6. ~~The extension, then the end-to-end tests.~~ Written, and tested on Linux; CI hasn't run them yet.
 7. The privacy policy, the store listing and the release.
