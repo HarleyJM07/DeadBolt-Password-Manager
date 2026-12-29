@@ -1,0 +1,2 @@
+!{"hello":{"version":1,"token":"<token>"}}
+{"match":{"page":"https://shop.example"}}

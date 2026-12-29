@@ -1,0 +1,4 @@
+{"show":{}}
+{"hello":{"version":2,"token":null}}
+{"hello":{"version":1,"token":"<token>"}}
+{"fill":{"page":"https://bank.example","login":"<bank>","username":true,"password":false}}

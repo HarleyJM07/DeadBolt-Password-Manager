@@ -2,6 +2,8 @@
 //! Rust, and the webview gets metadata plus explicitly revealed fields only.
 
 mod browser;
+#[cfg(fuzzing)]
+pub use browser::fuzzing;
 mod clipboard;
 mod commands;
 mod connected;

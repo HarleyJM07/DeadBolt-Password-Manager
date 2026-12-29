@@ -7,3 +7,4 @@ crates/vault-core/src/generator/eff_large_wordlist.txt -text
 
 # Test vectors are binary vault files (git detects this, but be explicit).
 *.vault binary
+fuzz/seeds/** -text

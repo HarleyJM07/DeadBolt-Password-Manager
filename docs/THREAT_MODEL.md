@@ -137,6 +137,7 @@ Since version 0.5.0; the design is in `SPEC.md` §12. It is off by default; with
 - **Embedded frames and changed pages.** Only the top document is filled, and not if it was replaced in the meantime.
 - **Other extensions.** Chrome only lets DeadBolt's own extension start the helper.
 - **Other users on the computer.** Only your own programs can reach the local channel.
+- **Hostile messages.** What arrives over the channel is limited to 64 KiB a message and parsed strictly. Fuzzing checks that no sequence of messages crashes DeadBolt or gets out more than you allowed.
 
 **Residual risks**
 - **The page sees what is filled.** A legitimate site that was hacked, or runs a hostile script, can read the password as if you had typed it. So can another extension that you allowed to read that site.

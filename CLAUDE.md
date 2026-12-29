@@ -12,6 +12,8 @@ cargo clippy --workspace --all-targets  # lints; CI runs with -D warnings
 cargo test --workspace                  # all tests
 cargo test -p vault-core <test_name>    # single test in one crate
 cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden, match_site
+# the browser channel against the app and an open vault; builds the app, so minutes, and needs `npm run build` first (from fuzz/)
+mkdir -p corpus/browser_messages && cargo +nightly fuzz run --features app browser_messages corpus/browser_messages seeds/browser_messages -- -dict=browser_messages.dict
 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist

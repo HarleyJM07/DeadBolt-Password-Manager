@@ -49,6 +49,11 @@ export default function Main({
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [pane, setPane] = useState<Pane>({ mode: "none" });
+  // For actions that take a while: what is open when they are done.
+  const paneNow = useRef(pane);
+  useEffect(() => {
+    paneNow.current = pane;
+  }, [pane]);
   const update = useAvailableUpdate();
   const [error, setError] = useState<{ message: string; changedOnDisk: boolean } | null>(null);
   // Bumped after every change so lists and the open entry reload.
@@ -345,7 +350,8 @@ export default function Main({
             onAction={(action, { closes = false, done = "" } = {}) =>
               run(async () => {
                 await action();
-                if (closes) closePane();
+                // Saving takes a moment. What was opened since stays open.
+                if (closes && paneNow.current === pane) closePane();
                 setAnnouncement(done);
               })
             }

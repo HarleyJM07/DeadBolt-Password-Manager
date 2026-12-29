@@ -186,7 +186,7 @@ test("a file changed by another program is only overwritten when the user says s
 });
 
 /** The main screen with a two-entry list that deleting removes from. */
-async function showList(trashed = false) {
+async function showList(trashed = false, handlers: Record<string, unknown> = {}) {
   let list = [summary, { ...summary, id: "e2", title: "Mail" }];
   const remove = ({ id }: Record<string, unknown>) => void (list = list.filter((e) => e.id !== id));
   const backend = mockBackend({
@@ -198,6 +198,7 @@ async function showList(trashed = false) {
     trash_entry: remove,
     delete_entry: remove,
     empty_trash: () => ((list = []), 2),
+    ...handlers,
   });
   render(<App />);
   await screen.findByRole("option", { name: /GitHub/ });
@@ -229,6 +230,20 @@ test("entries can be reached, opened and left with the keyboard", async () => {
   await user.click(screen.getByRole("button", { name: "Move to trash" }));
   await screen.findByText("Moved to trash");
   expect(focused()).toBe(screen.getByRole("region", { name: "All items" }));
+});
+
+test("what is opened while an entry is still being trashed stays open", async () => {
+  let saved = () => {};
+  const saving = new Promise<void>((done) => (saved = done));
+  const { user } = await showList(false, { trash_entry: () => saving });
+  await user.click(screen.getByRole("option", { name: /Mail/ }));
+  await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+  await user.click(screen.getByRole("button", { name: "+ New" }));
+  await user.type(screen.getByLabelText("Title"), "Typed meanwhile");
+  saved();
+  await screen.findByText("Moved to trash");
+  expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Typed meanwhile");
+  expect(focused()).toBe(screen.getByLabelText("Title"));
 });
 
 test("Back returns to the item that was open", async () => {

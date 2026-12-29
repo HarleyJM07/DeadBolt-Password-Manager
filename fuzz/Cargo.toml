@@ -7,7 +7,13 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
+[features]
+# The app, for browser_messages. Optional, since it takes long to build and
+# needs the frontend in ui/dist.
+app = ["dep:deadbolt"]
+
 [dependencies]
+deadbolt = { path = "../src-tauri", optional = true }
 libfuzzer-sys = "0.4"
 url = "2.5.9"
 vault-core = { path = "../crates/vault-core" }
@@ -32,6 +38,14 @@ bench = false
 [[bin]]
 name = "match_site"
 path = "fuzz_targets/match_site.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "browser_messages"
+path = "fuzz_targets/browser_messages.rs"
+required-features = ["app"]
 test = false
 doc = false
 bench = false
