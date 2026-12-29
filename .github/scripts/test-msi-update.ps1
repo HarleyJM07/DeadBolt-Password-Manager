@@ -43,7 +43,7 @@ $app = Start-Process (Join-Path $env:ProgramFiles "DeadBolt\deadbolt.exe") -Pass
 $key = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$id"
 WaitFor "the helper to be registered" { Test-Path $key }
 $helper = (Get-Content (Get-Item $key).GetValue("") -Raw | ConvertFrom-Json).path
-Write-Output "helper: $helper, version $((Get-Item $helper).VersionInfo.ProductVersion)"
+Write-Output "helper: $helper, version $((Get-Item -LiteralPath $helper).VersionInfo.ProductVersion)"
 
 # Connect it to the app, as a browser would, and leave it connected.
 $start = [Diagnostics.ProcessStartInfo]::new($helper)
@@ -62,6 +62,6 @@ if ($browser.HasExited) { throw "the helper should stay connected" }
 $app.Kill()
 Install (Resolve-Path $New)
 if (-not $browser.HasExited) { throw "the helper is still running" }
-$version = (Get-Item $helper).VersionInfo.ProductVersion
+$version = (Get-Item -LiteralPath $helper).VersionInfo.ProductVersion
 if ($version -ne $NewVersion) { throw "the helper wasn't replaced: it is version $version" }
 Write-Output "The helper was replaced while in use."

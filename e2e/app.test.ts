@@ -211,15 +211,14 @@ step("closing the window can keep the app running, and starting it again brings 
   assert.equal(await App.startAgain(profile), 0, "a second copy leaves");
   await app.click("//label[contains(., 'Keep DeadBolt running in the tray')]/input");
   await app.see("Saved");
-  const visible = () => app.execute("return document.visibilityState");
-  assert.equal(await visible(), "visible");
+  assert.ok(await app.windowVisible());
   if (app.closeWindow()) {
-    await until("the window to hide", async () => (await visible()) === "hidden");
+    await until("the window to hide", async () => !(await app.windowVisible()));
   } else {
     console.log("Can't close the window here, so that part is only tested in CI.");
   }
   assert.equal(await App.startAgain(profile), 0);
-  await until("the window to come back", async () => (await visible()) === "visible");
+  await until("the window to come back", () => app.windowVisible());
   await app.see("Recovery key"); // still unlocked, where it was
 });
 

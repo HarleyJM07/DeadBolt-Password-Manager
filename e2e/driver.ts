@@ -25,6 +25,10 @@ const TIMEOUT_MS = 30_000;
 /** Longer than the Edge driver's own 60 s limit, so its error gets through. */
 const REQUEST_TIMEOUT_MS = 120_000;
 
+function powershell(command: string): string {
+  return execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
+}
+
 /** Everything the app stores, kept away from the user's own data. */
 export class Profile {
   readonly dir = mkdtempSync(join(tmpdir(), "deadbolt-e2e-"));
@@ -187,13 +191,22 @@ export class App {
     }
   }
 
+  /** Whether the window is shown, minimized or not. */
+  async windowVisible(): Promise<boolean> {
+    // WebView2 isn't told that its window is hidden, so the page can't say.
+    // Windows only counts a visible window as a process's main one.
+    if (WINDOWS) return powershell("@(Get-Process deadbolt | Where-Object MainWindowHandle).Count") !== "0";
+    return (await this.execute("return document.visibilityState")) === "visible";
+  }
+
   /**
    * Close the window the way its close button does. False if that can't be
    * done here: on Linux it needs X11.
    */
   closeWindow(): boolean {
     if (WINDOWS) {
-      execFileSync("powershell", ["-NoProfile", "-Command", "(Get-Process deadbolt | Where-Object MainWindowHandle).CloseMainWindow()"]);
+      const closed = powershell("(Get-Process deadbolt | Where-Object MainWindowHandle).CloseMainWindow()");
+      if (closed !== "True") throw new Error(`closing the window failed: ${closed}`);
       return true;
     }
     const { env } = this.profile;
@@ -215,6 +228,8 @@ export class App {
         )![1].trim()
       : join(profile.env.XDG_CONFIG_HOME!, `chromium/NativeMessagingHosts/${APP_ID}.json`);
     const { path } = JSON.parse(readFileSync(manifest, "utf8")) as { path: string };
+    // Chrome can start it through cmd.exe, which doesn't take these.
+    if (path.startsWith("\\\\?\\")) throw new Error(`cmd.exe can't start ${path}`);
     const helper = spawn(path, { env: profile.env, stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT_MS });
     const body = Buffer.from(JSON.stringify(request));
     const length = Buffer.alloc(4);

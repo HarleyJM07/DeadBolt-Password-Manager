@@ -880,6 +880,7 @@ version = "0.4.0"
 dependencies = [
  "arboard",
  "browser-host",
+ "dunce",
  "platform",
  "serde",
  "serde_json",

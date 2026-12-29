@@ -49,7 +49,10 @@ pub fn update(app: &AppHandle) -> io::Result<()> {
         return unregister(&path.config_dir().map_err(io::Error::other)?, &data_dir);
     };
     // Inside an AppImage too, unlike `tauri::process::current_binary`.
-    let packaged = tauri::utils::platform::current_exe()?.with_file_name(HELPER);
+    let app_path = tauri::utils::platform::current_exe()?;
+    // On Windows that is a `\\?\` path. Chrome can start the helper through
+    // cmd.exe, which doesn't take those.
+    let packaged = dunce::simplified(&app_path).with_file_name(HELPER);
     // An AppImage is somewhere else at every start, so it can't stay there.
     let helper = if bundle_type() == Some(BundleType::AppImage) {
         copy_helper(&packaged, &data_dir)?
