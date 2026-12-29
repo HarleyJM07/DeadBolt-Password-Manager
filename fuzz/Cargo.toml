@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+url = "2.5.9"
 vault-core = { path = "../crates/vault-core" }
 
 # Not part of the main workspace: needs nightly + cargo-fuzz.
@@ -24,6 +25,13 @@ bench = false
 [[bin]]
 name = "import_bitwarden"
 path = "fuzz_targets/import_bitwarden.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "match_site"
+path = "fuzz_targets/match_site.rs"
 test = false
 doc = false
 bench = false

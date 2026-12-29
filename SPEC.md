@@ -249,9 +249,9 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 - Accessibility targets (keyboard-only navigation, screen-reader labels), proposed as WCAG 2.1 AA.
 - Localization: English only for v1?
 
-## 12. Browser Extension (design, not built)
+## 12. Browser Extension (in development)
 
-Status: proposed on 2026-12-29 for 0.5.0. Nothing in this section exists yet. Statements about Chrome come from its documentation; what a prototype showed is marked as such.
+Status: proposed on 2026-12-29 for 0.5.0. Only the parts marked as done under "Order of work" exist, and no release contains any of it. Statements about Chrome come from its documentation; what a prototype showed is marked as such.
 
 ### Scope
 A Chrome extension that fills a login from the open vault into the page the user is looking at, when they ask for it.
@@ -301,11 +301,12 @@ Requests from the extension. There is deliberately no way to list, search, revea
 DeadBolt answers `match` and `fill` through `AppState::with_session`, so they also fail while a new master password has to be set after a recovery.
 
 ### Which logins match a page
-Both addresses are parsed with the `url` crate, the way browsers do it. (`url_host` in `summary.rs` is lenient and only for display and search: it must not be used here.)
+Implemented in `crates/vault-core/src/site.rs`. Both addresses are parsed with the `url` crate, the way browsers do it. (`url_host` in `summary.rs` is lenient and only for display and search: it must not be used here.)
 - The page must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`).
-- Host and port must be equal. An address in the vault without a scheme counts as `https`; one saved as `http` also matches the `https` page.
+- Host and port must be equal. An address in the vault without a scheme counts as `https`, or as `http` for a page on this computer. One saved as `http` also matches the `https` page (port 80 becoming 443), never the other way round.
 - The only exception is a leading `www.`: `example.com` and `www.example.com` count as the same.
 - Other subdomains don't match: `login.example.com` needs its own address on the entry (entries can have several). Matching all of a domain's subdomains needs the public suffix list to be safe (`alice.github.io` and `bob.github.io` belong to different people), and is left for later. If nothing matches, the popup says which address to add.
+- Addresses with a user name, a backslash or control characters never match, since they can look like another site (`https://bank.example@evil.example`).
 - Entries in the Trash never match.
 
 ### Filling
@@ -354,7 +355,7 @@ Turning the setting on registers the helper for this user only; turning it off r
 
 ### Order of work
 1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
-2. Matching in `vault-core`, with its fuzz target.
+2. ~~Matching in `vault-core`, with its fuzz target.~~ Done.
 3. The tray setting, the local channel and `show`.
 4. The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.
 5. Settings, connecting and approval.

@@ -11,7 +11,7 @@ cargo fmt --all --check                 # formatting (CI enforces)
 cargo clippy --workspace --all-targets  # lints; CI runs with -D warnings
 cargo test --workspace                  # all tests
 cargo test -p vault-core <test_name>    # single test in one crate
-cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden
+cd fuzz && cargo +nightly fuzz run parse_vault   # fuzz the vault parser (needs nightly + cargo-fuzz); also: import_bitwarden, match_site
 
 npm run tauri dev                       # run the app (Vite dev server + Rust), from the repo root
 npm run build                           # typecheck (tsc) + production frontend build into ui/dist
@@ -48,6 +48,7 @@ Cargo workspace: `crates/vault-core` (crypto, file format, data model, storage),
 - `crypto`: keys, Argon2id/HKDF, AEAD, key wrapping.
 - `format`: file bytes ↔ header + encrypted payload (`docs/FORMAT.md`).
 - `secret` / `model`: `SecretString` and the decrypted `Vault` (entries, folders, tags, Trash, search). `EntrySummary` is the only entry type meant for the webview.
+- `site`: which logins belong to a browser page. Strict on purpose; never use the model's lenient `url_host` for this.
 - `generator`: random passwords and EFF-wordlist passphrases, with exact entropy. Use `random_below` (rejection sampling) for any new random choice, never `% n`.
 - `store`: atomic writes, rolling backups, outside-change detection via `Fingerprint`.
 - `session::UnlockedVault`: create/open/save/change password. This is the entry point for the app layer.

@@ -12,6 +12,7 @@ pub mod import;
 pub mod model;
 pub mod secret;
 pub mod session;
+pub mod site;
 pub mod store;
 
 pub use session::UnlockedVault;
