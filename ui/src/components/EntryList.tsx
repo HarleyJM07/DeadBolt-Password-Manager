@@ -44,6 +44,7 @@ export default function EntryList({
         <li
           key={e.id}
           role="option"
+          data-entry={e.id}
           aria-selected={e.id === selected}
           tabIndex={e.id === tabStop ? 0 : -1}
           className={e.id === selected ? "selected" : ""}
