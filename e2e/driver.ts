@@ -25,8 +25,23 @@ const TIMEOUT_MS = 30_000;
 /** Longer than the Edge driver's own 60 s limit, so its error gets through. */
 const REQUEST_TIMEOUT_MS = 120_000;
 
-function powershell(command: string): string {
-  return execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
+/**
+ * Evaluate `expression` in PowerShell, with `$window` as the app's window.
+ * Found by its class, since the app also has windows that count as visible
+ * but show nothing, and Windows may take one of those for its main window.
+ */
+function onWindow(expression: string): boolean {
+  const script = `
+    $ErrorActionPreference = "Stop"
+    Add-Type -Namespace E2e -Name User32 -MemberDefinition '
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+      [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);'
+    $window = [E2e.User32]::FindWindowW("Tauri Window", "DeadBolt")
+    if ($window -eq [IntPtr]::Zero) { throw "DeadBolt has no window" }
+    ${expression}`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], { encoding: "utf8" }).trim() === "True";
 }
 
 /** Everything the app stores, kept away from the user's own data. */
@@ -194,8 +209,7 @@ export class App {
   /** Whether the window is shown, minimized or not. */
   async windowVisible(): Promise<boolean> {
     // WebView2 isn't told that its window is hidden, so the page can't say.
-    // Windows only counts a visible window as a process's main one.
-    if (WINDOWS) return powershell("@(Get-Process deadbolt | Where-Object MainWindowHandle).Count") !== "0";
+    if (WINDOWS) return onWindow("[E2e.User32]::IsWindowVisible($window)");
     return (await this.execute("return document.visibilityState")) === "visible";
   }
 
@@ -205,8 +219,8 @@ export class App {
    */
   closeWindow(): boolean {
     if (WINDOWS) {
-      const closed = powershell("(Get-Process deadbolt | Where-Object MainWindowHandle).CloseMainWindow()");
-      if (closed !== "True") throw new Error(`closing the window failed: ${closed}`);
+      const WM_CLOSE = 0x10;
+      if (!onWindow(`[E2e.User32]::PostMessageW($window, ${WM_CLOSE}, 0, 0)`)) throw new Error("closing the window failed");
       return true;
     }
     const { env } = this.profile;
