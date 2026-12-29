@@ -251,7 +251,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ## 12. Browser Extension (design, not built)
 
-Status: proposed on 2026-12-29 for 0.5.0. Nothing in this section exists yet. Statements about Chrome come from its documentation; those marked **(to prove)** need a prototype first.
+Status: proposed on 2026-12-29 for 0.5.0. Nothing in this section exists yet. Statements about Chrome come from its documentation; what a prototype showed is marked as such.
 
 ### Scope
 A Chrome extension that fills a login from the open vault into the page the user is looking at, when they ask for it.
@@ -324,7 +324,7 @@ The popup only shows text through `textContent`. Passwords are never put in exte
 - **While locked**, nothing matches. The master password is only ever typed in DeadBolt.
 - Requests from the browser don't count as activity, so they can't keep the vault from locking.
 
-A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval **(to prove:** that the worker and its access to the tab last long enough**)**. Otherwise the user clicks Fill again, which then needs no approval.
+A Chrome popup closes when DeadBolt's window takes the focus. The service worker therefore carries the request, so that the fill goes on after approval. A prototype confirmed this in Chrome 159 on Linux: with the popup closed, a fill still worked after a 50-second wait, also when the user had looked at another tab meanwhile. It was refused after the page was reloaded or went to another site. The open connection to the helper is what keeps the worker alive: without one, Chrome stopped it before the 50 seconds were over. So the connection must stay open while DeadBolt asks, and a question nobody answers expires after 45 seconds.
 
 ### Keep running in the tray
 - A setting, off by default: closing the window hides it instead of quitting. The first time, DeadBolt says so. The tray menu has Open, Lock and Quit.
@@ -338,7 +338,7 @@ Turning the setting on registers the helper for this user only; turning it off r
 - **Linux:** the host manifest goes to `~/.config/google-chrome/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/`, if the browser has a folder there. Its path must be absolute.
 - **AppImage:** its contents are mounted somewhere new at every start, so DeadBolt copies the helper to its local data folder and refreshes the copy after an update.
 - The manifest allows only the published extension's ID. Development builds use their own ID and never go into a release.
-- An update must be able to replace the helper while Chrome is running, so the extension disconnects when it is done **(to prove** with the MSI**)**.
+- An update must be able to replace the helper while Chrome is running, so nothing may keep it running. The extension disconnects as soon as it is done, and the helper then exits (the prototype's did at once). DeadBolt also closes the local channel before it installs an update, and the helper exits when that happens. Whether the MSI then replaces it cleanly has to be tested on Windows, in step 4.
 
 ### Publishing
 - The Chrome Web Store, from an account with 2-step verification, which it requires. It needs a single stated purpose, a privacy policy and a Limited Use statement, and all code in the package.
@@ -353,10 +353,10 @@ Turning the setting on registers the helper for this user only; turning it off r
 - End to end in Chromium with the unpacked extension, against local pages: a normal login, a two-step login, a page that navigates away while the user is choosing, hidden and extra password fields, an embedded frame, and a form that submits to `http`.
 
 ### Order of work
-1. Prototype the two points marked **(to prove)**, and adjust this section.
+1. ~~Prototype: does a fill survive the popup closing?~~ Yes, see Consent.
 2. Matching in `vault-core`, with its fuzz target.
 3. The tray setting, the local channel and `show`.
-4. The helper and its installation on Windows, `.deb` and AppImage.
+4. The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.
 5. Settings, connecting and approval.
 6. The extension, then the end-to-end tests.
 7. The privacy policy, the store listing and the release.
