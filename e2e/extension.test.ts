@@ -20,6 +20,8 @@ const SECRET = "s3cret for the page";
 const HOSTILE = "<img src=x onerror=alert(1)>";
 
 const LOGIN = "<input name=user><input type=password name=pw>";
+/** Closed, so that not even the page's own scripts can look inside. */
+const shadow = (html: string) => `<in-shadow data-html="${html.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"></in-shadow>`;
 const PAGES: Record<string, string> = {
   login: `<input type=search name=q><form action="/submitted">${LOGIN}<button>Sign in</button></form>`,
   // The form has a field called "action", as WordPress has.
@@ -35,6 +37,13 @@ const PAGES: Record<string, string> = {
   frame: `<iframe src="/login?framed"></iframe>`,
   "to-http": `<form action="http://example.com/login">${LOGIN}</form>`,
   search: `<input type=search name=q><input name=q2>`,
+  // Everything in one shadow root, inside another.
+  shadow: shadow(shadow(`<form>${LOGIN}</form>`)),
+  // Each field in its own, inside a form of the page.
+  "shadow-fields": `<input name=q><form>${shadow("<input name=user>")}${shadow("<input type=password name=pw>")}</form>`,
+  "shadow-hidden": `<form>${LOGIN}</form><div style="opacity:0">${shadow("<input type=password name=trap>")}</div>`,
+  "shadow-sign-up": `<form>${LOGIN}${shadow("<input type=password name=again>")}</form>`,
+  "shadow-to-http": `<form action="http://example.com/login">${shadow(LOGIN)}</form>`,
 };
 
 let profile: Profile;
@@ -48,7 +57,7 @@ let opened = 0;
 
 const page = (name: string, host = "localhost") => chrome.open(`http://${host}:${port}/${name}?${++opened}`);
 const values = (page: Page) =>
-  page.run(`Object.fromEntries([...document.querySelectorAll("input")].filter((i) => i.value).map((i) => [i.name, i.value]))`);
+  page.run(`Object.fromEntries(roots.flatMap((r) => [...r.querySelectorAll("input")]).filter((i) => i.value).map((i) => [i.name, i.value]))`);
 const answer = (name: string) => app.click(`//dialog//button[normalize-space()=${JSON.stringify(name)} and not(@disabled)]`);
 const closed = (popup: Page) => until("the popup to close", async () => !(await popup.isOpen()));
 
@@ -56,8 +65,18 @@ before(async () => {
   server = createServer((req, res) => {
     requests.push(req.url!);
     const body = PAGES[new URL(req.url!, "http://localhost").pathname.slice(1)] ?? "nothing here";
-    // Records events, as a page made with a UI framework relies on them.
-    const script = `<script>events = []; for (const t of ["input", "change"]) addEventListener(t, (e) => events.push(t + " " + e.target.name))</script>`;
+    // Records events, as a page made with a UI framework relies on them, and
+    // shadow roots, to see what was filled in there.
+    const script = `<script>
+      roots = [document];
+      customElements.define("in-shadow", class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "closed" });
+          roots.push(root);
+          root.innerHTML = this.dataset.html;
+        }
+      });
+      events = []; for (const t of ["input", "change"]) addEventListener(t, (e) => events.push(t + " " + e.target.name))</script>`;
     res.setHeader("Content-Type", "text/html").end(`<!doctype html><title>Test</title>${script}${body}`);
   });
   await new Promise<void>((done) => server.listen(0, done));
@@ -163,6 +182,9 @@ step("only the fields that a user can see and that ask for this login are filled
     "second-step": { pw: SECRET },
     hidden: { user: "someone", pw: SECRET },
     "change-password": { old: SECRET },
+    shadow: { user: "someone", pw: SECRET },
+    "shadow-fields": { user: "someone", pw: SECRET },
+    "shadow-hidden": { user: "someone", pw: SECRET },
   })) {
     const form = await page(name);
     const popup = await chrome.popup(form);
@@ -177,6 +199,7 @@ step("other pages are refused", async () => {
     frame: "There is no login form on this page",
     search: "There is no login form on this page",
     "to-http": "without encryption",
+    "shadow-to-http": "without encryption",
   })) {
     const form = await page(name);
     const popup = await chrome.popup(form);
@@ -185,10 +208,11 @@ step("other pages are refused", async () => {
     assert.deepEqual(await values(form), {}, name);
   }
   // A sign-up form gets the username at most, never the password.
-  const signUp = await page("sign-up");
-  const popup = await chrome.popup(signUp);
-  await popup.see("There is no login form on this page");
-  await popup.close();
+  for (const name of ["sign-up", "shadow-sign-up"]) {
+    const popup = await chrome.popup(await page(name));
+    await popup.see("There is no login form on this page");
+    await popup.close();
+  }
   const other = await page("login", "127.0.0.1");
   const none = await chrome.popup(other);
   await none.see(`No login for 127.0.0.1:${port}`);

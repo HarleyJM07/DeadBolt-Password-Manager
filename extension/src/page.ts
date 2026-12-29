@@ -48,7 +48,28 @@ export function onPage(values: Values | null, visit: string): PageReport {
     );
   };
   const hints = (input: HTMLInputElement) => input.autocomplete.toLowerCase().split(/\s+/);
-  const inputs = [...document.querySelectorAll("input")].filter(usable);
+
+  // In the order of the page, with what is in shadow roots, closed ones too.
+  // The browser's own, such as those of a video player, aren't returned.
+  const all: HTMLInputElement[] = [];
+  const search = (root: Document | ShadowRoot) => {
+    for (const element of root.querySelectorAll("*")) {
+      if (element instanceof HTMLInputElement) all.push(element);
+      const inner = element instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(element) : null;
+      if (inner) search(inner);
+    }
+  };
+  search(document);
+  const inputs = all.filter(usable);
+
+  /** Its form, which can be outside the shadow root that it is in. */
+  const formOf = (input: HTMLInputElement) => {
+    let { form } = input;
+    for (let root = input.getRootNode(); !form && root instanceof ShadowRoot; root = root.host.getRootNode()) {
+      form = root.host.closest("form");
+    }
+    return form;
+  };
 
   // With several password fields, it is a form to sign up or to change the
   // password. Then only one that says it is for the current password counts.
@@ -60,9 +81,8 @@ export function onPage(values: Values | null, visit: string): PageReport {
   const named = (i: HTMLInputElement) => hints(i).includes("username");
   let username: HTMLInputElement | undefined;
   if (password) {
-    const before = texts.filter(
-      (i) => i.form === password.form && i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    const form = formOf(password);
+    const before = texts.filter((i) => inputs.indexOf(i) < inputs.indexOf(password) && formOf(i) === form);
     username = before.find(named) ?? before.at(-1);
   } else if (passwords.length === 0) {
     // Sites that ask for the username first. A field has to look like one,
@@ -72,7 +92,8 @@ export function onPage(values: Values | null, visit: string): PageReport {
     username = texts.find(named) ?? texts.find(looks);
   }
 
-  const form = (password ?? username)?.form;
+  const field = password ?? username;
+  const form = field && formOf(field);
   // Not `form.action`, which is the field of that name if the form has one.
   const action = form && Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "action")!.get!.call(form);
   const target = action ? URL.parse(action) : null;
