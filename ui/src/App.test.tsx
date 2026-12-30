@@ -263,6 +263,42 @@ test("an entry that is opened again while it is being deleted still closes", asy
   }
 });
 
+test("the trash never shows the list that was open before it", async () => {
+  let loaded = () => {};
+  const loading = new Promise<void>((done) => (loaded = done));
+  const { user } = await showList(false, {
+    list_entries: ({ trash }: { trash: boolean }) => (trash ? loading.then(() => []) : [summary]),
+  });
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.queryByText("Nothing here.")).toBeNull(); // not known yet
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Empty trash" }).disabled).toBe(true);
+  loaded();
+  await screen.findByText("Nothing here.");
+});
+
+test("an entry opened from the trash stays open when trashing it reports back late", async () => {
+  let saved = () => {};
+  const saving = new Promise<void>((done) => (saved = done));
+  let trashed = false;
+  const { user } = await showList(false, {
+    list_entries: ({ trash }: { trash: boolean }) => (trash === trashed ? [summary] : []),
+    get_entry: () => loginView({ deletedAt: trashed ? 2 : null }),
+    trash_entry: () => {
+      trashed = true;
+      return saving;
+    },
+  });
+  await user.click(screen.getByRole("option", { name: /GitHub/ }));
+  await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  await user.click(await screen.findByRole("option", { name: /GitHub/ }));
+  await screen.findByRole("button", { name: "Delete forever" });
+  saved();
+  await screen.findByText("Moved to trash");
+  expect(screen.getByRole("button", { name: "Delete forever" })).toBeTruthy();
+});
+
 test("going back while an entry is being trashed leaves the keyboard in the list", async () => {
   let saved = () => {};
   const saving = new Promise<void>((done) => (saved = done));
