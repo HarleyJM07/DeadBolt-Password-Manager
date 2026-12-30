@@ -7,7 +7,7 @@ An offline password manager for Windows and Linux. Your logins, payment cards an
 - Copy without revealing: secrets go straight to the clipboard, which is cleared after 30 seconds.
 - Locks itself when idle, when you lock your screen, and before the computer sleeps.
 - Optional recovery key, quick unlock with Windows Hello or your Linux keyring, and encrypted backups.
-- Fills logins in Chrome and Chromium, if you turn that on, through an extension that only talks to DeadBolt on your computer (from version 0.5.0).
+- Fills logins in Chrome and Chromium, if you turn that on, through [an extension](https://chromewebstore.google.com/detail/deadbolt/edcafhaffeplgadmlajifmnlifmkaken) that only talks to DeadBolt on your computer.
 - Imports Bitwarden exports (unencrypted JSON or CSV).
 
 ## Install
@@ -19,6 +19,10 @@ Download from the [latest release](https://github.com/HarleyJM07/DeadBolt-Passwo
 | Windows 10/11 (x64) | `DeadBolt_<version>_x64_en-US.msi` | Not code-signed: Windows SmartScreen will warn. Choose "More info" → "Run anyway" after verifying the checksum. Updates itself. |
 | Debian, Ubuntu and derivatives (x64) | `DeadBolt_<version>_amd64.deb` | `sudo apt install ./DeadBolt_<version>_amd64.deb`. The package is called `dead-bolt`. DeadBolt tells you about new versions; install them the same way. |
 | Other Linux (x64) | `DeadBolt_<version>_amd64.AppImage` | `chmod +x` it and run it. Updates itself. |
+
+### Browser extension
+
+To fill logins in Chrome or Chromium, install [DeadBolt from the Chrome Web Store](https://chromewebstore.google.com/detail/deadbolt/edcafhaffeplgadmlajifmnlifmkaken) and turn on "Fill logins in Chrome and Chromium" in DeadBolt's settings. Then click the extension's button on a login page and choose **Connect**. It needs the app, version 0.5.0 or later.
 
 ### Verify your download
 

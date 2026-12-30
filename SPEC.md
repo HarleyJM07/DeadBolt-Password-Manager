@@ -252,7 +252,7 @@ Deleted entries go to **Trash** and are purged after 30 days or when the user em
 
 ## 12. Browser Extension
 
-Status: built for 0.5.0. What is still open is under "Order of work". Statements about Chrome come from its documentation; what a prototype showed is marked as such.
+Status: released with 0.5.0, and in the Chrome Web Store since 0.5.1. Statements about Chrome come from its documentation; what a prototype showed is marked as such.
 
 ### Scope
 A Chrome extension that fills a login from the open vault into the page the user is looking at, when they ask for it.
@@ -367,4 +367,4 @@ Implemented in `src-tauri/src/helper.rs`. Turning the setting on registers the h
 4. ~~The helper and its installation on Windows, `.deb` and AppImage, with a test in CI that an MSI update replaces a helper in use.~~ Done.
 5. ~~Settings, connecting and approval.~~ Done.
 6. ~~The extension, then the end-to-end tests.~~ Done.
-7. The privacy policy and the store listing are written (`docs/PRIVACY.md`, `docs/store/`). The ID is reserved and in `helper.rs`. 0.5.0 is released, and the extension is submitted. Still open: its review, and then a link to it in the README.
+7. ~~The privacy policy and the store listing (`docs/PRIVACY.md`, `docs/store/`), and publishing.~~ Done: version 0.5.1 is [in the store](https://chromewebstore.google.com/detail/deadbolt/edcafhaffeplgadmlajifmnlifmkaken).
