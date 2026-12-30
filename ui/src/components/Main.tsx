@@ -45,15 +45,17 @@ export default function Main({
 }) {
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
   const [query, setQuery] = useState("");
-  const [entries, setEntries] = useState<EntrySummary[]>([]);
+  // What Rust last listed, and whether that was the trash.
+  const [listed, setListed] = useState<{ entries: EntrySummary[]; trash: boolean } | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [pane, setPane] = useState<Pane>({ mode: "none" });
+  const isTrash = filter.kind === "trash";
   // For actions that take a while: what is open when they are done.
-  const paneNow = useRef(pane);
+  const now = useRef({ pane, isTrash });
   useEffect(() => {
-    paneNow.current = pane;
-  }, [pane]);
+    now.current = { pane, isTrash };
+  }, [pane, isTrash]);
   const update = useAvailableUpdate();
   const [error, setError] = useState<{ message: string; changedOnDisk: boolean } | null>(null);
   // Bumped after every change so lists and the open entry reload.
@@ -92,13 +94,12 @@ export default function Main({
     };
   }, []);
 
-  const isTrash = filter.kind === "trash";
   useEffect(() => {
     let cancelled = false;
     Promise.all([api.listEntries(isTrash ? null : query, isTrash), api.listFolders(), api.listTags()])
       .then(([e, f, t]) => {
         if (cancelled) return;
-        setEntries(e);
+        setListed({ entries: e, trash: isTrash });
         setFolders(f);
         setTags(t);
       })
@@ -108,7 +109,11 @@ export default function Main({
     };
   }, [query, isTrash, version, report]);
 
+  // The other list's entries must not show here, where they could be opened:
+  // null until this one's have come.
+  const entries = listed?.trash === isTrash ? listed.entries : null;
   const visible = useMemo(() => {
+    if (!entries) return null;
     switch (filter.kind) {
       case "favorites":
         return entries.filter((e) => e.favorite);
@@ -139,10 +144,12 @@ export default function Main({
 
   /**
    * An entry is gone from the list. Saving that took a moment, so something
-   * else can be open by now, which stays open.
+   * else can be open by now, which stays open: also the same entry, if it was
+   * opened from the trash that it went to.
    */
-  const leave = (id: string) => {
-    const open = paneNow.current;
+  const leave = (id: string, wasTrash: boolean) => {
+    const { pane: open, isTrash } = now.current;
+    if (isTrash !== wasTrash) return;
     if ((open.mode === "view" || open.mode === "edit") && open.id === id) closePane();
     // Its item is about to disappear, and would take the keyboard with it.
     else if (document.activeElement?.getAttribute("data-entry") === id) list.current?.focus();
@@ -275,9 +282,9 @@ export default function Main({
               <span className="muted small">Deleted after 30 days</span>
               <ConfirmButton
                 label="Empty trash"
-                question={`Delete ${entries.length === 1 ? "1 item" : `${entries.length} items`} forever?`}
+                question={`Delete ${entries?.length === 1 ? "1 item" : `${entries?.length} items`} forever?`}
                 confirmLabel="Delete all"
-                disabled={entries.length === 0}
+                disabled={!entries?.length}
                 onConfirm={() =>
                   run(async () => {
                     await api.emptyTrash();
@@ -305,13 +312,15 @@ export default function Main({
           )}
         </div>
         <p className="visually-hidden" role="status">
-          {query && !isTrash && `${visible.length} ${visible.length === 1 ? "item" : "items"} found`}
+          {query && !isTrash && visible && `${visible.length} ${visible.length === 1 ? "item" : "items"} found`}
         </p>
-        <EntryList
-          entries={visible}
-          selected={pane.mode === "view" || pane.mode === "edit" ? pane.id : null}
-          onOpen={(id) => setPane({ mode: "view", id })}
-        />
+        {visible && (
+          <EntryList
+            entries={visible}
+            selected={pane.mode === "view" || pane.mode === "edit" ? pane.id : null}
+            onOpen={(id) => setPane({ mode: "view", id })}
+          />
+        )}
       </section>
 
       <main className="pane" ref={content} tabIndex={-1}>
@@ -361,7 +370,7 @@ export default function Main({
             onAction={(action, { closes = false, done = "" } = {}) =>
               run(async () => {
                 await action();
-                if (closes) leave(pane.id);
+                if (closes) leave(pane.id, isTrash);
                 setAnnouncement(done);
               })
             }
